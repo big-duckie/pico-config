@@ -32,6 +32,13 @@ dependencies {
 
     common(project(path: ':common', configuration: 'namedElements')) { transitive = false }
     shadowBundle project(path: ':common', configuration: 'transformProductionFabric')
+
+    include(implementation("com.electronwill.night-config:core:${night_config_version}"))
+    include(implementation("com.electronwill.night-config:toml:${night_config_version}"))
+
+    // Testing dependencies
+    modLocalRuntime "com.terraformersmc:modmenu:11.0.5"
+    modLocalRuntime "maven.modrinth:ohNO6lps:N5qzq0XV" // Forge Config API Port. Tests compatibility.
 }
 
 processResources {

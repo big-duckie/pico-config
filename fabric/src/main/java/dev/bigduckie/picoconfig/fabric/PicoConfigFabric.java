@@ -5,7 +5,9 @@
 
 package dev.bigduckie.picoconfig.fabric;
 
+import dev.bigduckie.picoconfig.PicoConfigLifecycle;
 import net.fabricmc.api.ModInitializer;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 
 import dev.bigduckie.picoconfig.PicoConfigMod;
 
@@ -18,5 +20,8 @@ public final class PicoConfigFabric implements ModInitializer {
 
         // Run our common setup.
         PicoConfigMod.init();
+
+        ServerLifecycleEvents.SERVER_STARTING.register(server -> PicoConfigLifecycle.serverStarting());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> PicoConfigLifecycle.serverStopped());
     }
 }

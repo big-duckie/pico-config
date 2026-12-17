@@ -1,0 +1,568 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Big Duckie
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+package dev.bigduckie.picoconfig.internal;
+
+import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
+import com.electronwill.nightconfig.toml.TomlFormat;
+import dev.bigduckie.picoconfig.api.Comment;
+
+import java.io.StringWriter;
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.GenericArrayType;
+import java.lang.reflect.Modifier;
+import java.lang.reflect.ParameterizedType;
+import java.lang.reflect.Type;
+import java.lang.reflect.WildcardType;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.function.Predicate;
+
+/**
+ * Converts between Night Config TOML trees and config POJOs.
+ */
+public final class ConfigMapper {
+    private ConfigMapper() {
+    }
+
+    public static void readInto(UnmodifiableConfig source, Object target) {
+        readObject(source, target, "");
+    }
+
+    public static void writeInto(CommentedConfig target, Object source) {
+        writeInto(target, source, field -> true);
+    }
+
+    public static void writeInto(CommentedConfig target, Object source, Predicate<Field> filter) {
+        writeObject(target, source, filter, "");
+    }
+
+    public static String writeToString(Object source, Predicate<Field> filter) {
+        CommentedConfig config = TomlFormat.newConfig();
+        writeObject(config, source, filter, "");
+        StringWriter writer = new StringWriter();
+        TomlFormat.instance().createWriter().write(config, writer);
+        return writer.toString();
+    }
+
+    public static void copyState(Object source, Object target) {
+        if (source.getClass() != target.getClass()) {
+            throw new ConfigMappingException("Cannot copy config state between different classes");
+        }
+
+        for (Field field : fieldsOf(source.getClass())) {
+            try {
+                field.set(target, field.get(source));
+            } catch (ReflectiveOperationException e) {
+                throw new ConfigMappingException("Failed to copy field '" + field.getName() + "'", e);
+            }
+        }
+    }
+
+    private static void readObject(UnmodifiableConfig source, Object target, String path) {
+        for (Field field : fieldsOf(target.getClass())) {
+            List<String> key = List.of(field.getName());
+            if (!source.contains(key)) {
+                continue;
+            }
+
+            String fieldPath = join(path, field.getName());
+            try {
+                Object existing = field.get(target);
+                Object raw = source.getRaw(key);
+                if (raw == null) {
+                    continue;
+                }
+
+                Object decoded = decode(raw, field.getGenericType(), field.getType(), existing, fieldPath);
+                field.set(target, decoded);
+            } catch (ConfigMappingException e) {
+                throw e;
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                throw new ConfigMappingException("Failed to read config entry '" + fieldPath + "'", e);
+            }
+        }
+    }
+
+    private static Object decode(Object raw, Type genericType, Class<?> targetType, Object existing, String path) {
+        if (isScalarType(targetType)) {
+            return decodeScalar(raw, targetType, path);
+        }
+
+        if (Collection.class.isAssignableFrom(targetType)) {
+            return decodeCollection(raw, genericType, targetType, path);
+        }
+
+        if (Map.class.isAssignableFrom(targetType)) {
+            return decodeMap(raw, genericType, targetType, path);
+        }
+
+        if (targetType.isArray()) {
+            return decodeArray(raw, targetType, path);
+        }
+
+        if (targetType == Object.class) {
+            return decodeUntyped(raw);
+        }
+
+        if (!(raw instanceof UnmodifiableConfig config)) {
+            throw mismatch(path, "a table", raw);
+        }
+
+        Object target = targetType.isInstance(existing)
+                ? existing
+                : instantiate(targetType, path);
+        readObject(config, target, path);
+        return target;
+    }
+
+    private static Object decodeScalar(Object raw, Class<?> targetType, String path) {
+        if (targetType == boolean.class || targetType == Boolean.class) {
+            if (raw instanceof Boolean value) {
+                return value;
+            }
+            throw mismatch(path, "a boolean", raw);
+        }
+
+        if (targetType == char.class || targetType == Character.class) {
+            if (raw instanceof Character value) {
+                return value;
+            }
+            if (raw instanceof String value && value.length() == 1) {
+                return value.charAt(0);
+            }
+            throw mismatch(path, "a single character", raw);
+        }
+
+        if (targetType == String.class) {
+            if (raw instanceof String value) {
+                return value;
+            }
+            throw mismatch(path, "a string", raw);
+        }
+
+        if (targetType.isEnum()) {
+            if (raw instanceof String value) {
+                return decodeEnum(targetType, value, path);
+            }
+            throw mismatch(path, "a string enum constant", raw);
+        }
+
+        if (isNumericType(targetType)) {
+            if (raw instanceof Character value) {
+                raw = (int) value;
+            }
+            if (!(raw instanceof Number number)) {
+                throw mismatch(path, "a number", raw);
+            }
+            return convertNumber(number, targetType, path);
+        }
+
+        throw new ConfigMappingException("Unsupported config type '" + targetType.getName() + "' at " + path);
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static Object decodeEnum(Class<?> targetType, String value, String path) {
+        try {
+            return Enum.valueOf((Class<? extends Enum>) targetType, value);
+        } catch (IllegalArgumentException e) {
+            throw new ConfigMappingException("Invalid enum value '" + value + "' for " + targetType.getSimpleName() + " at " + path, e);
+        }
+    }
+
+    private static Object convertNumber(Number number, Class<?> targetType, String path) {
+        if (targetType == float.class || targetType == Float.class) {
+            return number.floatValue();
+        }
+        if (targetType == double.class || targetType == Double.class) {
+            return number.doubleValue();
+        }
+
+        long value = number.longValue();
+        if (targetType == byte.class || targetType == Byte.class) {
+            if (value < Byte.MIN_VALUE || value > Byte.MAX_VALUE) {
+                throw new ConfigMappingException("Value " + value + " is out of range for byte at " + path);
+            }
+            return (byte) value;
+        }
+        if (targetType == short.class || targetType == Short.class) {
+            if (value < Short.MIN_VALUE || value > Short.MAX_VALUE) {
+                throw new ConfigMappingException("Value " + value + " is out of range for short at " + path);
+            }
+            return (short) value;
+        }
+        if (targetType == int.class || targetType == Integer.class) {
+            if (value < Integer.MIN_VALUE || value > Integer.MAX_VALUE) {
+                throw new ConfigMappingException("Value " + value + " is out of range for int at " + path);
+            }
+            return (int) value;
+        }
+        if (targetType == long.class || targetType == Long.class) {
+            return value;
+        }
+
+        throw new ConfigMappingException("Unsupported numeric type '" + targetType.getName() + "' at " + path);
+    }
+
+    private static Object decodeCollection(Object raw, Type genericType, Class<?> targetType, String path) {
+        if (!(raw instanceof List<?> rawList)) {
+            throw mismatch(path, "an array", raw);
+        }
+
+        Type elementType = typeArgument(genericType, 0);
+        Class<?> elementClass = classOf(elementType);
+        Collection<Object> result = newCollection(targetType, path);
+
+        for (int i = 0; i < rawList.size(); i++) {
+            Object element = rawList.get(i);
+            if (element == null) {
+                throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
+            }
+            result.add(decode(element, elementType, elementClass, null, path + "[" + i + "]"));
+        }
+
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Collection<Object> newCollection(Class<?> collectionType, String path) {
+        if (!collectionType.isInterface() && !Modifier.isAbstract(collectionType.getModifiers())) {
+            return (Collection<Object>) instantiate(collectionType, path);
+        }
+        if (Set.class.isAssignableFrom(collectionType)) {
+            return new LinkedHashSet<>();
+        }
+        if (List.class.isAssignableFrom(collectionType) || Collection.class == collectionType) {
+            return new ArrayList<>();
+        }
+        throw new ConfigMappingException("Unsupported collection type '" + collectionType.getName() + "' at " + path);
+    }
+
+    private static Object decodeMap(Object raw, Type genericType, Class<?> targetType, String path) {
+        if (!(raw instanceof UnmodifiableConfig config)) {
+            throw mismatch(path, "a table", raw);
+        }
+
+        Type keyType = typeArgument(genericType, 0);
+        Type valueType = typeArgument(genericType, 1);
+        Class<?> keyClass = classOf(keyType);
+        Class<?> valueClass = classOf(valueType);
+        Map<Object, Object> result = newMap(targetType, path);
+
+        for (UnmodifiableConfig.Entry entry : config.entrySet()) {
+            String keyPath = join(path, entry.getKey());
+            Object key = decode(entry.getKey(), keyType, keyClass, null, keyPath);
+            Object value = decode(entry.getRawValue(), valueType, valueClass, null, keyPath);
+            result.put(key, value);
+        }
+
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<Object, Object> newMap(Class<?> mapType, String path) {
+        if (!mapType.isInterface() && !Modifier.isAbstract(mapType.getModifiers())) {
+            return (Map<Object, Object>) instantiate(mapType, path);
+        }
+        return new LinkedHashMap<>();
+    }
+
+    private static Object decodeArray(Object raw, Class<?> arrayType, String path) {
+        if (!(raw instanceof List<?> rawList)) {
+            throw mismatch(path, "an array", raw);
+        }
+
+        Class<?> componentType = arrayType.getComponentType();
+        Object array = Array.newInstance(componentType, rawList.size());
+        for (int i = 0; i < rawList.size(); i++) {
+            Object element = rawList.get(i);
+            if (element == null) {
+                throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
+            }
+            Array.set(array, i, decode(element, componentType, componentType, null, path + "[" + i + "]"));
+        }
+        return array;
+    }
+
+    private static Object decodeUntyped(Object raw) {
+        if (raw instanceof UnmodifiableConfig config) {
+            Map<String, Object> result = new LinkedHashMap<>();
+            for (UnmodifiableConfig.Entry entry : config.entrySet()) {
+                result.put(entry.getKey(), decodeUntyped(entry.getRawValue()));
+            }
+            return result;
+        }
+        if (raw instanceof List<?> list) {
+            List<Object> result = new ArrayList<>(list.size());
+            for (Object element : list) {
+                result.add(decodeUntyped(element));
+            }
+            return result;
+        }
+        return raw;
+    }
+
+    private static void writeObject(CommentedConfig table, Object source, Predicate<Field> filter, String path) {
+        for (Field field : fieldsOf(source.getClass())) {
+            if (!filter.test(field)) {
+                continue;
+            }
+
+            Object value;
+            try {
+                value = field.get(source);
+            } catch (ReflectiveOperationException e) {
+                throw new ConfigMappingException("Failed to read field '" + join(path, field.getName()) + "'", e);
+            }
+
+            if (value == null) {
+                continue;
+            }
+
+            Comment comment = field.getAnnotation(Comment.class);
+            String commentText = comment == null || comment.value().isEmpty() ? null : comment.value();
+            writeEntry(table, field.getName(), value, filter, join(path, field.getName()), commentText);
+        }
+    }
+
+    private static void writeEntry(CommentedConfig table, String key, Object value, Predicate<Field> filter,
+                                   String path, String comment) {
+        List<String> keyPath = List.of(key);
+
+        if (isScalarType(value.getClass())) {
+            table.set(keyPath, encodeScalar(value, path));
+            setCommentIfAbsent(table, keyPath, comment);
+        } else if (value instanceof Map<?, ?> map) {
+            writeMap(table, key, map, filter, path, comment);
+        } else if (value instanceof Collection<?> collection) {
+            table.set(keyPath, encodeCollection(collection, filter, path));
+            setCommentIfAbsent(table, keyPath, comment);
+        } else if (value.getClass().isArray()) {
+            table.set(keyPath, encodeArray(value, filter, path));
+            setCommentIfAbsent(table, keyPath, comment);
+        } else {
+            CommentedConfig subTable = ensureTable(table, key, path, comment);
+            writeObject(subTable, value, filter, path);
+        }
+    }
+
+    private static void writeMap(CommentedConfig table, String key, Map<?, ?> map, Predicate<Field> filter,
+                                 String path, String comment) {
+        CommentedConfig subTable = ensureTable(table, key, path, comment);
+        Set<String> desiredKeys = new LinkedHashSet<>();
+        for (Object mapKey : map.keySet()) {
+            if (mapKey == null) {
+                throw new ConfigMappingException("TOML does not support null map keys at " + path);
+            }
+            desiredKeys.add(String.valueOf(mapKey));
+        }
+
+        List<String> existingKeys = new ArrayList<>();
+        for (UnmodifiableConfig.Entry entry : subTable.entrySet()) {
+            existingKeys.add(entry.getKey());
+        }
+        for (String existingKey : existingKeys) {
+            if (!desiredKeys.contains(existingKey)) {
+                subTable.remove(List.of(existingKey));
+            }
+        }
+
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            if (entry.getValue() == null) {
+                continue;
+            }
+            String mapKey = String.valueOf(entry.getKey());
+            writeEntry(subTable, mapKey, entry.getValue(), filter, join(path, mapKey), null);
+        }
+    }
+
+    private static CommentedConfig ensureTable(CommentedConfig table, String key, String ignoredPath, String comment) {
+        List<String> keyPath = List.of(key);
+        Object existing = table.getRaw(keyPath);
+        if (existing instanceof CommentedConfig commented) {
+            setCommentIfAbsent(table, keyPath, comment);
+            return commented;
+        }
+
+        if (existing != null) {
+            table.remove(keyPath);
+        }
+
+        CommentedConfig subTable = table.createSubConfig();
+        table.set(keyPath, subTable);
+        setCommentIfAbsent(table, keyPath, comment);
+        return subTable;
+    }
+
+    private static void setCommentIfAbsent(CommentedConfig table, List<String> path, String comment) {
+        if (comment != null && !table.containsComment(path)) {
+            table.setComment(path, comment);
+        }
+    }
+
+    private static List<Object> encodeCollection(Collection<?> collection, Predicate<Field> filter, String path) {
+        List<Object> result = new ArrayList<>(collection.size());
+        int index = 0;
+        for (Object element : collection) {
+            if (element == null) {
+                throw new ConfigMappingException("TOML does not support null values at " + path + "[" + index + "]");
+            }
+            result.add(encodeValue(element, filter, path + "[" + index + "]"));
+            index++;
+        }
+        return result;
+    }
+
+    private static List<Object> encodeArray(Object array, Predicate<Field> filter, String path) {
+        int length = Array.getLength(array);
+        List<Object> result = new ArrayList<>(length);
+        for (int i = 0; i < length; i++) {
+            Object element = Array.get(array, i);
+            if (element == null) {
+                throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
+            }
+            result.add(encodeValue(element, filter, path + "[" + i + "]"));
+        }
+        return result;
+    }
+
+    private static Object encodeValue(Object value, Predicate<Field> filter, String path) {
+        if (isScalarType(value.getClass())) {
+            return encodeScalar(value, path);
+        }
+        if (value instanceof Map<?, ?> map) {
+            CommentedConfig result = TomlFormat.newConfig();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                if (entry.getKey() == null) {
+                    throw new ConfigMappingException("TOML does not support null map keys at " + path);
+                }
+                if (entry.getValue() == null) {
+                    continue;
+                }
+                String key = String.valueOf(entry.getKey());
+                writeEntry(result, key, entry.getValue(), filter, join(path, key), null);
+            }
+            return result;
+        }
+        if (value instanceof Collection<?> collection) {
+            return encodeCollection(collection, filter, path);
+        }
+        if (value.getClass().isArray()) {
+            return encodeArray(value, filter, path);
+        }
+
+        CommentedConfig result = TomlFormat.newConfig();
+        writeObject(result, value, filter, path);
+        return result;
+    }
+
+    private static Object encodeScalar(Object value, String path) {
+        if (value instanceof Enum<?> enumValue) {
+            return enumValue.name();
+        }
+        if (value instanceof Character character) {
+            return String.valueOf(character);
+        }
+        if (value instanceof Boolean || value instanceof String || value instanceof Number) {
+            return value;
+        }
+        throw new ConfigMappingException("Unsupported config value type '" + value.getClass().getName() + "' at " + path);
+    }
+
+    private static Object instantiate(Class<?> type, String path) {
+        if (type.isInterface() || Modifier.isAbstract(type.getModifiers())) {
+            throw new ConfigMappingException("Cannot instantiate abstract config type '" + type.getName() + "' at " + path);
+        }
+        try {
+            var constructor = type.getDeclaredConstructor();
+            constructor.setAccessible(true);
+            return constructor.newInstance();
+        } catch (ReflectiveOperationException e) {
+            throw new ConfigMappingException("Config type '" + type.getName() + "' at " + path
+                    + " must have a no-argument constructor", e);
+        }
+    }
+
+    private static List<Field> fieldsOf(Class<?> type) {
+        List<Class<?>> hierarchy = new ArrayList<>();
+        for (Class<?> current = type; current != null && current != Object.class; current = current.getSuperclass()) {
+            hierarchy.addFirst(current);
+        }
+
+        Map<String, Field> fields = new LinkedHashMap<>();
+        for (Class<?> current : hierarchy) {
+            for (Field field : current.getDeclaredFields()) {
+                int modifiers = field.getModifiers();
+                if (Modifier.isStatic(modifiers) || Modifier.isTransient(modifiers) || field.isSynthetic()) {
+                    continue;
+                }
+                field.setAccessible(true);
+                fields.put(field.getName(), field);
+            }
+        }
+        return new ArrayList<>(fields.values());
+    }
+
+    private static Type typeArgument(Type type, int index) {
+        if (type instanceof ParameterizedType parameterized) {
+            Type[] arguments = parameterized.getActualTypeArguments();
+            if (index < arguments.length) {
+                return arguments[index];
+            }
+        }
+        return Object.class;
+    }
+
+    private static Class<?> classOf(Type type) {
+        if (type instanceof Class<?> clazz) {
+            return clazz;
+        }
+        if (type instanceof ParameterizedType parameterized && parameterized.getRawType() instanceof Class<?> clazz) {
+            return clazz;
+        }
+        if (type instanceof WildcardType wildcard && wildcard.getUpperBounds().length > 0) {
+            return classOf(wildcard.getUpperBounds()[0]);
+        }
+        if (type instanceof GenericArrayType arrayType) {
+            Class<?> component = classOf(arrayType.getGenericComponentType());
+            return Array.newInstance(component, 0).getClass();
+        }
+        return Object.class;
+    }
+
+    private static boolean isScalarType(Class<?> type) {
+        return type.isPrimitive()
+                || type == Boolean.class
+                || type == Character.class
+                || type == String.class
+                || type.isEnum()
+                || isNumericType(type);
+    }
+
+    private static boolean isNumericType(Class<?> type) {
+        return type == byte.class || type == Byte.class
+                || type == short.class || type == Short.class
+                || type == int.class || type == Integer.class
+                || type == long.class || type == Long.class
+                || type == float.class || type == Float.class
+                || type == double.class || type == Double.class;
+    }
+
+    private static ConfigMappingException mismatch(String path, String expected, Object actual) {
+        return new ConfigMappingException("Expected " + expected + " at " + path + " but found "
+                + actual.getClass().getSimpleName());
+    }
+
+    private static String join(String path, String name) {
+        return path.isEmpty() ? name : path + "." + name;
+    }
+}

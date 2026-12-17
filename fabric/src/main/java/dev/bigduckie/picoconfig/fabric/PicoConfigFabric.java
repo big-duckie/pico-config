@@ -1,10 +1,15 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Big Duckie
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
 package dev.bigduckie.picoconfig.fabric;
 
 import net.fabricmc.api.ModInitializer;
 
-import dev.bigduckie.picoconfig.ExampleMod;
+import dev.bigduckie.picoconfig.PicoConfigMod;
 
-public final class ExampleModFabric implements ModInitializer {
+public final class PicoConfigFabric implements ModInitializer {
     @Override
     public void onInitialize() {
         // This code runs as soon as Minecraft is in a mod-load-ready state.
@@ -12,6 +17,6 @@ public final class ExampleModFabric implements ModInitializer {
         // Proceed with mild caution.
 
         // Run our common setup.
-        ExampleMod.init();
+        PicoConfigMod.init();
     }
 }

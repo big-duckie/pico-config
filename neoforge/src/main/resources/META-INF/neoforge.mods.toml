@@ -1,15 +1,15 @@
 modLoader = "javafml"
 loaderVersion = "[4,)"
-#issueTrackerURL = ""
-license = "Insert License Here"
+issueTrackerURL = "https://github.com/big-duckie/pico-config/issues"
+license = "LGPL-3.0-or-later"
 
 [[mods]]
 modId = "pico_config"
 version = "${version}"
 displayName = "Pico Config"
-authors = "Me!"
+authors = "Big Duckie"
 description = '''
-This is an example description! Tell everyone what your mod is about!
+A tiny library that makes config files easier to work with.
 '''
 #logoFile = ""
 

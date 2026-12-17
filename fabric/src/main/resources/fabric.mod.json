@@ -3,23 +3,23 @@
   "id": "pico_config",
   "version": "${version}",
   "name": "Pico Config",
-  "description": "This is an example description! Tell everyone what your mod is about!",
+  "description": "A tiny library that makes config files easier to work with.",
   "authors": [
-    "Me!"
+    "Big Duckie"
   ],
   "contact": {
-    "homepage": "https://fabricmc.net/",
-    "sources": "https://github.com/FabricMC/fabric-example-mod"
+    "sources": "https://github.com/big-duckie/pico-config",
+    "issues": "https://github.com/big-duckie/pico-config/issues"
   },
-  "license": "CC0-1.0",
+  "license": "LGPL-3.0-or-later",
   "icon": "assets/pico_config/icon.png",
   "environment": "*",
   "entrypoints": {
     "main": [
-      "dev.bigduckie.picoconfig.fabric.ExampleModFabric"
+      "dev.bigduckie.picoconfig.fabric.PicoConfigFabric"
     ],
     "client": [
-      "dev.bigduckie.picoconfig.fabric.client.ExampleModFabricClient"
+      "dev.bigduckie.picoconfig.fabric.client.PicoConfigFabricClient"
     ]
   },
   "mixins": [
@@ -30,8 +30,5 @@
     "minecraft": "~1.21.1",
     "java": ">=21",
     "fabric-api": "*"
-  },
-  "suggests": {
-    "another-mod": "*"
   }
 }

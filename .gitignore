@@ -108,6 +108,9 @@ fabric.properties
 **/build/
 !src/**/build/
 
+# Local environment variables
+.env
+
 # Ignore Gradle GUI config
 gradle-app.setting
 

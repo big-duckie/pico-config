@@ -2,6 +2,7 @@ plugins {
     id 'dev.architectury.loom' version '1.17-SNAPSHOT' apply false
     id 'architectury-plugin' version '3.5-SNAPSHOT'
     id 'com.gradleup.shadow' version '9.4.3' apply false
+    id 'co.uzzu.dotenv.gradle' version '4.0.0'
 }
 
 architectury {
@@ -81,6 +82,8 @@ subprojects {
     }
 
     // Configure Maven publishing.
+    def giteaToken = env.fetchOrNull("GITEA_TOKEN")
+
     publishing {
         publications {
             mavenJava(MavenPublication) {
@@ -95,6 +98,31 @@ subprojects {
             // Notice: This block does NOT have the same function as the block in the top level.
             // The repositories here will be used for publishing your artifact, not for
             // retrieving dependencies.
+            maven {
+                name = "Gitea"
+                url = uri("https://git.bigduckie.dev/api/packages/big-duckie/maven")
+
+                if (giteaToken) {
+                    credentials(HttpHeaderCredentials) {
+                        name = "Authorization"
+                        value = "token $giteaToken"
+                    }
+
+                    authentication {
+                        header(HttpHeaderAuthentication)
+                    }
+                }
+            }
+        }
+    }
+
+    tasks.withType(PublishToMavenRepository).configureEach {
+        doFirst {
+            if (!giteaToken) {
+                throw new GradleException(
+                    "GITEA_TOKEN is required to publish to Gitea. Set it in the environment or the root .env file."
+                )
+            }
         }
     }
 }

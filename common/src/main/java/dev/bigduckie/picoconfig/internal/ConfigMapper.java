@@ -21,6 +21,7 @@ import java.lang.reflect.Type;
 import java.lang.reflect.WildcardType;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -135,6 +136,37 @@ public final class ConfigMapper {
     }
 
     /**
+     * Copies changed synced fields from {@code live} into {@code local}, then restores the
+     * server-applied values in {@code live}.
+     *
+     * @throws ConfigMappingException if the objects have different classes or a field cannot be accessed
+     */
+    public static void captureSyncedLocalChanges(Object applied, Object live, Object local, Predicate<Field> filter) {
+        if (applied.getClass() != live.getClass() || live.getClass() != local.getClass()) {
+            throw new ConfigMappingException("Cannot compare config state between different classes");
+        }
+
+        for (Field field : fieldsOf(live.getClass())) {
+            if (!filter.test(field)) {
+                continue;
+            }
+            try {
+                Object appliedValue = field.get(applied);
+                Object liveValue = field.get(live);
+                if (!deepEquals(appliedValue, liveValue)) {
+                    field.set(local, deepCopyValue(liveValue));
+                    field.set(live, deepCopyValue(appliedValue));
+                }
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                if (e instanceof ConfigMappingException mappingException) {
+                    throw mappingException;
+                }
+                throw new ConfigMappingException("Failed to capture synced field '" + field.getName() + "'", e);
+            }
+        }
+    }
+
+    /**
      * Returns a deep copy of {@code source}, or {@code null} when {@code source} is null.
      */
     @SuppressWarnings("unchecked")
@@ -143,6 +175,110 @@ public final class ConfigMapper {
             return null;
         }
         return (T) deepCopyValue(source);
+    }
+
+    /**
+     * Compares two config values deeply without requiring nested config classes to override
+     * {@code equals}.
+     */
+    public static boolean deepEquals(Object left, Object right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+
+        Class<?> leftType = left.getClass();
+        Class<?> rightType = right.getClass();
+        if (leftType.isArray() || rightType.isArray()) {
+            if (!leftType.isArray() || !rightType.isArray()
+                    || leftType.getComponentType() != rightType.getComponentType()) {
+                return false;
+            }
+            int length = Array.getLength(left);
+            if (length != Array.getLength(right)) {
+                return false;
+            }
+            for (int i = 0; i < length; i++) {
+                if (!deepEquals(Array.get(left, i), Array.get(right, i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (left instanceof Map<?, ?> || right instanceof Map<?, ?>) {
+            if (!(left instanceof Map<?, ?> first) || !(right instanceof Map<?, ?> second)) {
+                return false;
+            }
+            if (first.size() != second.size()) {
+                return false;
+            }
+            for (Map.Entry<?, ?> entry : first.entrySet()) {
+                if (!second.containsKey(entry.getKey())
+                        || !deepEquals(entry.getValue(), second.get(entry.getKey()))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (left instanceof Collection<?> || right instanceof Collection<?>) {
+            if (!(left instanceof Collection<?> first) || !(right instanceof Collection<?> second)) {
+                return false;
+            }
+            boolean leftSet = left instanceof Set<?>;
+            if (leftSet != (right instanceof Set<?>)) {
+                return false;
+            }
+            if (leftSet) {
+                if (first.size() != second.size()) {
+                    return false;
+                }
+                List<Object> unmatched = new ArrayList<>(second);
+                for (Object leftElement : first) {
+                    int match = -1;
+                    for (int i = 0; i < unmatched.size(); i++) {
+                        if (deepEquals(leftElement, unmatched.get(i))) {
+                            match = i;
+                            break;
+                        }
+                    }
+                    if (match < 0) {
+                        return false;
+                    }
+                    unmatched.remove(match);
+                }
+                return true;
+            }
+            if (first.size() != second.size()) {
+                return false;
+            }
+            Iterator<?> leftIterator = first.iterator();
+            Iterator<?> rightIterator = second.iterator();
+            while (leftIterator.hasNext() && rightIterator.hasNext()) {
+                if (!deepEquals(leftIterator.next(), rightIterator.next())) {
+                    return false;
+                }
+            }
+            return !leftIterator.hasNext() && !rightIterator.hasNext();
+        }
+        if (isScalarType(leftType) || isScalarType(rightType)) {
+            return isScalarType(leftType) && isScalarType(rightType) && left.equals(right);
+        }
+        if (leftType != rightType) {
+            return false;
+        }
+
+        for (Field field : fieldsOf(leftType)) {
+            try {
+                if (!deepEquals(field.get(left), field.get(right))) {
+                    return false;
+                }
+            } catch (ReflectiveOperationException e) {
+                throw new ConfigMappingException("Failed to compare field '" + field.getName() + "'", e);
+            }
+        }
+        return true;
     }
 
     /**

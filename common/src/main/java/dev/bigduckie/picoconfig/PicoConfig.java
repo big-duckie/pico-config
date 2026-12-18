@@ -151,9 +151,11 @@ public final class PicoConfig {
             try {
                 Object source = instance;
                 if (savingSyncedConfig) {
+                    Predicate<Field> filter = ConfigMapper.syncFilter(instance);
+                    ConfigMapper.captureSyncedLocalChanges(registration.syncServer, instance,
+                            registration.syncOriginal, filter);
                     Object localValues = ConfigMapper.deepCopy(instance);
-                    ConfigMapper.copyFilteredState(registration.syncOriginal, localValues,
-                            ConfigMapper.syncFilter(instance));
+                    ConfigMapper.copyFilteredState(registration.syncOriginal, localValues, filter);
                     source = localValues;
                 }
 
@@ -272,6 +274,7 @@ public final class PicoConfig {
                     : ConfigMapper.deepCopy(live);
             ConfigMapper.copyFilteredState(candidate, live, filter);
             registration.syncOriginal = original;
+            registration.syncServer = ConfigMapper.deepCopy(candidate);
             registration.syncing = true;
         }
     }
@@ -292,6 +295,7 @@ public final class PicoConfig {
                     LOGGER.error("Failed to restore client config '{}' after syncing", registration.config.getName(), e);
                 } finally {
                     registration.syncOriginal = null;
+                    registration.syncServer = null;
                     registration.syncing = false;
                 }
             }
@@ -514,6 +518,7 @@ public final class PicoConfig {
         private boolean loadFailed;
         private boolean active;
         private Object syncOriginal;
+        private Object syncServer;
         private boolean syncing;
 
         private Registration(Config config, Path path, ConfigType type, CommentedConfig tree,

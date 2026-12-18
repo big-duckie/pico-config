@@ -6,6 +6,7 @@
 package dev.bigduckie.picoconfig;
 
 import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.electronwill.nightconfig.core.io.ConfigWriter;
 import com.electronwill.nightconfig.core.io.WritingException;
 import com.electronwill.nightconfig.core.io.WritingMode;
@@ -14,11 +15,13 @@ import dev.bigduckie.picoconfig.api.Config;
 import dev.bigduckie.picoconfig.api.ConfigType;
 import dev.bigduckie.picoconfig.internal.ConfigMapper;
 import dev.bigduckie.picoconfig.internal.PlatformHolder;
+import dev.bigduckie.picoconfig.network.SyncPayload;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.io.Reader;
+import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -31,10 +34,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Predicate;
 
 public final class PicoConfig {
     private static final Logger LOGGER = LogManager.getLogger(PicoConfig.class);
-    private static final Object LOCK = new Object();
+    static final Object LOCK = new Object();
     private static final Map<Config, Registration> REGISTRATIONS = new IdentityHashMap<>();
     private static final List<Config> CONFIGURATIONS = new ArrayList<>();
     private static final Set<Path> CLAIMED_PATHS = new HashSet<>();
@@ -87,6 +91,7 @@ public final class PicoConfig {
         Objects.requireNonNull(configClass, "configClass");
         Objects.requireNonNull(instance, "instance");
 
+        SyncPayload broadcastPayload = null;
         synchronized (LOCK) {
             Registration registration = REGISTRATIONS.get(instance);
             if (registration == null) {
@@ -119,13 +124,32 @@ public final class PicoConfig {
                 }
             }
 
+            boolean savingSyncedConfig = registration.syncing;
             try {
-                ConfigMapper.writeInto(tree, instance);
+                Object source = instance;
+                if (savingSyncedConfig) {
+                    Object localValues = ConfigMapper.deepCopy(instance);
+                    ConfigMapper.copyFilteredState(registration.syncOriginal, localValues,
+                            ConfigMapper.syncFilter(instance));
+                    source = localValues;
+                }
+
+                ConfigMapper.writeInto(tree, source);
                 saveTree(registration.path, tree);
                 registration.tree = tree;
+
+                if (!savingSyncedConfig && serverRunning && registration.active
+                        && (registration.type == ConfigType.COMMON || registration.type == ConfigType.SERVER)
+                        && ConfigMapper.hasSyncableFields(instance)) {
+                    broadcastPayload = PicoConfigSync.createPayload(instance);
+                }
             } catch (Exception e) {
                 LOGGER.error("Failed to save config file {}", registration.path, e);
             }
+        }
+
+        if (broadcastPayload != null) {
+            PicoConfigSync.broadcastPayload(broadcastPayload);
         }
     }
 
@@ -161,6 +185,85 @@ public final class PicoConfig {
         synchronized (LOCK) {
             return Collections.unmodifiableList(new ArrayList<>(CONFIGURATIONS));
         }
+    }
+
+    static List<Config> getActiveServerSyncConfigs() {
+        synchronized (LOCK) {
+            List<Config> configs = new ArrayList<>();
+            for (Config config : CONFIGURATIONS) {
+                Registration registration = REGISTRATIONS.get(config);
+                if (registration != null && registration.active
+                        && (registration.type == ConfigType.COMMON || registration.type == ConfigType.SERVER)) {
+                    configs.add(config);
+                }
+            }
+            return configs;
+        }
+    }
+
+    static void applySyncedConfig(String modid, String name, String typeId, UnmodifiableConfig source) {
+        synchronized (LOCK) {
+            Registration registration = findSyncRegistration(modid, name, typeId);
+            if (registration == null) {
+                LOGGER.debug("Ignoring synced config '{}' ({}) because it is not registered on this client",
+                        name, typeId);
+                return;
+            }
+
+            Config live = registration.config;
+            if (!ConfigMapper.hasSyncableFields(live)) {
+                return;
+            }
+
+            Predicate<Field> filter = ConfigMapper.syncFilter(live);
+            Object baseline = ConfigMapper.deepCopy(live);
+            if (registration.syncing) {
+                ConfigMapper.copyFilteredState(registration.syncOriginal, baseline, filter);
+            }
+
+            Object candidate = ConfigMapper.deepCopy(baseline);
+            ConfigMapper.readInto(source, candidate, filter);
+
+            Object original = registration.syncing
+                    ? registration.syncOriginal
+                    : ConfigMapper.deepCopy(live);
+            ConfigMapper.copyFilteredState(candidate, live, filter);
+            registration.syncOriginal = original;
+            registration.syncing = true;
+        }
+    }
+
+    static void restoreSyncedConfigs() {
+        synchronized (LOCK) {
+            for (Registration registration : REGISTRATIONS.values()) {
+                if (!registration.syncing) {
+                    continue;
+                }
+                try {
+                    ConfigMapper.copyFilteredState(registration.syncOriginal, registration.config,
+                            ConfigMapper.syncFilter(registration.config));
+                } catch (Exception e) {
+                    LOGGER.error("Failed to restore client config '{}' after syncing", registration.config.getName(), e);
+                } finally {
+                    registration.syncOriginal = null;
+                    registration.syncing = false;
+                }
+            }
+        }
+    }
+
+    private static Registration findSyncRegistration(String modid, String name, String typeId) {
+        String wantedModid = modid == null ? "" : modid;
+        for (Registration registration : REGISTRATIONS.values()) {
+            Config config = registration.config;
+            String configModid = config.getModid() == null ? "" : config.getModid();
+            if (configModid.equals(wantedModid)
+                    && config.getName().equals(name)
+                    && config.getType().id().equals(typeId)) {
+                return registration;
+            }
+        }
+        return null;
     }
 
     static void onServerStarting() {
@@ -346,6 +449,8 @@ public final class PicoConfig {
         private CommentedConfig tree;
         private boolean loadFailed;
         private boolean active;
+        private Object syncOriginal;
+        private boolean syncing;
 
         private Registration(Config config, Path path, ConfigType type, CommentedConfig tree,
                              boolean loadFailed, boolean active) {

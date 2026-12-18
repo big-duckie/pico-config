@@ -5,21 +5,24 @@
 
 package dev.bigduckie.picoconfig.neoforge;
 
-import dev.bigduckie.picoconfig.PicoConfigLifecycle;
+import net.neoforged.api.distmarker.Dist;
+import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
-import net.neoforged.neoforge.common.NeoForge;
-import net.neoforged.neoforge.event.server.ServerStartingEvent;
-import net.neoforged.neoforge.event.server.ServerStoppedEvent;
+import net.neoforged.fml.loading.FMLEnvironment;
 
 import dev.bigduckie.picoconfig.PicoConfigMod;
 
 @Mod(PicoConfigMod.MOD_ID)
 public final class PicoConfigNeoForge {
-    public PicoConfigNeoForge() {
+    public PicoConfigNeoForge(IEventBus modEventBus) {
         // Run our common setup.
         PicoConfigMod.init();
 
-        NeoForge.EVENT_BUS.addListener(ServerStartingEvent.class, event -> PicoConfigLifecycle.serverStarting());
-        NeoForge.EVENT_BUS.addListener(ServerStoppedEvent.class, event -> PicoConfigLifecycle.serverStopped());
+        PicoConfigNeoForgeSync.registerPayloads(modEventBus);
+        PicoConfigNeoForgeSync.registerGameEvents();
+
+        if (FMLEnvironment.dist == Dist.CLIENT) {
+            PicoConfigNeoForgeClient.register();
+        }
     }
 }

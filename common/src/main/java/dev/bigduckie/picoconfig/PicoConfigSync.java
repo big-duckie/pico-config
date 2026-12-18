@@ -1,0 +1,170 @@
+/*
+ * SPDX-FileCopyrightText: 2026 Big Duckie
+ * SPDX-License-Identifier: LGPL-3.0-or-later
+ */
+
+package dev.bigduckie.picoconfig;
+
+import com.electronwill.nightconfig.core.CommentedConfig;
+import com.electronwill.nightconfig.toml.TomlFormat;
+import dev.bigduckie.picoconfig.api.Config;
+import dev.bigduckie.picoconfig.internal.ConfigMapper;
+import dev.bigduckie.picoconfig.network.SyncPayload;
+import dev.bigduckie.picoconfig.spi.ConfigSyncTransport;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.DataInputStream;
+import java.io.DataOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * Common entrypoints for config synchronization. Platform modules register the payload, call
+ * these methods from network events, and provide a transport for server-side broadcasts.
+ */
+public final class PicoConfigSync {
+    public static final int PROTOCOL_VERSION = 1;
+    private static final Logger LOGGER = LogManager.getLogger(PicoConfigSync.class);
+    private static volatile ConfigSyncTransport transport;
+
+    private PicoConfigSync() {
+    }
+
+    public static void registerTransport(ConfigSyncTransport transport) {
+        PicoConfigSync.transport = Objects.requireNonNull(transport, "transport");
+    }
+
+    public static List<SyncPayload> createJoinPayloads() {
+        synchronized (PicoConfig.LOCK) {
+            List<SyncPayload> payloads = new ArrayList<>();
+            for (Config config : PicoConfig.getActiveServerSyncConfigs()) {
+                try {
+                    SyncPayload payload = createPayload(config);
+                    if (payload != null) {
+                        payloads.add(payload);
+                    }
+                } catch (Exception e) {
+                    LOGGER.error("Failed to create sync payload for config '{}'", config.getName(), e);
+                }
+            }
+            return payloads;
+        }
+    }
+
+    public static void receive(SyncPayload payload) {
+        if (payload.protocolVersion() != PROTOCOL_VERSION) {
+            LOGGER.debug("Ignoring config sync payload with unsupported protocol version {}", payload.protocolVersion());
+            return;
+        }
+
+        DecodedPayload decoded;
+        try {
+            decoded = decodePayload(payload.data());
+        } catch (Exception e) {
+            LOGGER.warn("Ignoring malformed config sync payload", e);
+            return;
+        }
+
+        CommentedConfig source;
+        try {
+            source = TomlFormat.instance().createParser().parse(decoded.toml());
+        } catch (Exception e) {
+            LOGGER.warn("Ignoring malformed config sync data for '{}'", decoded.name(), e);
+            return;
+        }
+
+        try {
+            PicoConfig.applySyncedConfig(decoded.modid(), decoded.name(), decoded.typeId(), source);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to apply synced config '{}'", decoded.name(), e);
+        }
+    }
+
+    public static void restoreAll() {
+        PicoConfig.restoreSyncedConfigs();
+    }
+
+    public static boolean isLocalIntegratedPlayer(ServerPlayer player) {
+        MinecraftServer server = player.getServer();
+        return server != null && server.isSingleplayerOwner(player.getGameProfile());
+    }
+
+    static SyncPayload createPayload(Config config) {
+        if (!ConfigMapper.hasSyncableFields(config)) {
+            return null;
+        }
+
+        String toml = ConfigMapper.writeToString(config, ConfigMapper.syncFilter(config));
+        String modid = config.getModid() == null ? "" : config.getModid();
+        String name = config.getName();
+        String typeId = config.getType().id();
+
+        try {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            try (DataOutputStream out = new DataOutputStream(bytes)) {
+                out.writeUTF(modid);
+                out.writeUTF(name);
+                out.writeUTF(typeId);
+                byte[] tomlBytes = toml.getBytes(StandardCharsets.UTF_8);
+                out.writeInt(tomlBytes.length);
+                out.write(tomlBytes);
+            }
+
+            byte[] data = bytes.toByteArray();
+            if (data.length > SyncPayload.MAX_DATA_SIZE) {
+                LOGGER.warn("Not syncing config '{}' because its sync payload is too large ({} bytes)",
+                        name, data.length);
+                return null;
+            }
+            return new SyncPayload(PROTOCOL_VERSION, data);
+        } catch (IOException e) {
+            LOGGER.error("Failed to encode sync payload for config '{}'", name, e);
+            return null;
+        }
+    }
+
+    static void broadcastPayload(SyncPayload payload) {
+        ConfigSyncTransport currentTransport = transport;
+        if (currentTransport == null) {
+            return;
+        }
+        try {
+            currentTransport.broadcast(payload);
+        } catch (Exception e) {
+            LOGGER.error("Failed to broadcast synced config", e);
+        }
+    }
+
+    private static DecodedPayload decodePayload(byte[] data) throws IOException {
+        if (data == null || data.length > SyncPayload.MAX_DATA_SIZE) {
+            throw new IOException("Invalid sync payload size");
+        }
+
+        try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
+            String modid = in.readUTF();
+            String name = in.readUTF();
+            String typeId = in.readUTF();
+            int tomlLength = in.readInt();
+            if (tomlLength < 0 || tomlLength > SyncPayload.MAX_DATA_SIZE) {
+                throw new IOException("Invalid synced TOML length: " + tomlLength);
+            }
+            byte[] tomlBytes = in.readNBytes(tomlLength);
+            if (tomlBytes.length != tomlLength) {
+                throw new IOException("Truncated synced TOML data");
+            }
+            String toml = new String(tomlBytes, StandardCharsets.UTF_8);
+            return new DecodedPayload(modid, name, typeId, toml);
+        }
+    }
+
+    private record DecodedPayload(String modid, String name, String typeId, String toml) {
+    }
+}

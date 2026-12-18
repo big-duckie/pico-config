@@ -5,11 +5,17 @@
 
 package dev.bigduckie.picoconfig.fabric.client;
 
+import dev.bigduckie.picoconfig.PicoConfigSync;
+import dev.bigduckie.picoconfig.network.SyncPayload;
 import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
 public final class PicoConfigFabricClient implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
-        // This entrypoint is suitable for setting up client-specific logic, such as rendering.
+        ClientPlayNetworking.registerGlobalReceiver(SyncPayload.TYPE, (payload, context) ->
+                context.client().execute(() -> PicoConfigSync.receive(payload)));
+        ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> PicoConfigSync.restoreAll());
     }
 }

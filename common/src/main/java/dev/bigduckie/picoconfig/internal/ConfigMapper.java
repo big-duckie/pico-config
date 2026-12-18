@@ -9,6 +9,7 @@ import com.electronwill.nightconfig.core.CommentedConfig;
 import com.electronwill.nightconfig.core.UnmodifiableConfig;
 import com.electronwill.nightconfig.toml.TomlFormat;
 import dev.bigduckie.picoconfig.api.Comment;
+import dev.bigduckie.picoconfig.api.Syncing;
 
 import java.io.StringWriter;
 import java.lang.reflect.Array;
@@ -25,21 +26,31 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.SortedSet;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.function.Predicate;
 
 /**
  * Converts between Night Config TOML trees and config POJOs.
  */
 public final class ConfigMapper {
+    private static final Predicate<Field> ALL_FIELDS = field -> true;
+
     private ConfigMapper() {
     }
 
     public static void readInto(UnmodifiableConfig source, Object target) {
-        readObject(source, target, "");
+        readObject(source, target, "", ALL_FIELDS);
+    }
+
+    public static void readInto(UnmodifiableConfig source, Object target, Predicate<Field> filter) {
+        readObject(source, target, "", filter);
     }
 
     public static void writeInto(CommentedConfig target, Object source) {
-        writeInto(target, source, field -> true);
+        writeObject(target, source, ALL_FIELDS, "");
     }
 
     public static void writeInto(CommentedConfig target, Object source, Predicate<Field> filter) {
@@ -68,8 +79,56 @@ public final class ConfigMapper {
         }
     }
 
-    private static void readObject(UnmodifiableConfig source, Object target, String path) {
+    public static void copyFilteredState(Object source, Object target, Predicate<Field> filter) {
+        if (source.getClass() != target.getClass()) {
+            throw new ConfigMappingException("Cannot copy config state between different classes");
+        }
+
         for (Field field : fieldsOf(target.getClass())) {
+            if (!filter.test(field)) {
+                continue;
+            }
+            try {
+                field.set(target, deepCopyValue(field.get(source)));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                throw new ConfigMappingException("Failed to copy field '" + field.getName() + "'", e);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <T> T deepCopy(T source) {
+        if (source == null) {
+            return null;
+        }
+        return (T) deepCopyValue(source);
+    }
+
+    public static Predicate<Field> syncFilter(Object config) {
+        if (config.getClass().isAnnotationPresent(Syncing.class)) {
+            return ALL_FIELDS;
+        }
+        return field -> field.isAnnotationPresent(Syncing.class);
+    }
+
+    public static boolean hasSyncableFields(Object config) {
+        if (config.getClass().isAnnotationPresent(Syncing.class)) {
+            return true;
+        }
+        for (Field field : fieldsOf(config.getClass())) {
+            if (field.isAnnotationPresent(Syncing.class)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void readObject(UnmodifiableConfig source, Object target, String path, Predicate<Field> filter) {
+        for (Field field : fieldsOf(target.getClass())) {
+            if (!filter.test(field)) {
+                continue;
+            }
+
             List<String> key = List.of(field.getName());
             if (!source.contains(key)) {
                 continue;
@@ -121,7 +180,7 @@ public final class ConfigMapper {
         Object target = targetType.isInstance(existing)
                 ? existing
                 : instantiate(targetType, path);
-        readObject(config, target, path);
+        readObject(config, target, path, ALL_FIELDS);
         return target;
     }
 
@@ -330,34 +389,32 @@ public final class ConfigMapper {
 
             Comment comment = field.getAnnotation(Comment.class);
             String commentText = comment == null || comment.value().isEmpty() ? null : comment.value();
-            writeEntry(table, field.getName(), value, filter, join(path, field.getName()), commentText);
+            writeEntry(table, field.getName(), value, join(path, field.getName()), commentText);
         }
     }
 
-    private static void writeEntry(CommentedConfig table, String key, Object value, Predicate<Field> filter,
-                                   String path, String comment) {
+    private static void writeEntry(CommentedConfig table, String key, Object value, String path, String comment) {
         List<String> keyPath = List.of(key);
 
         if (isScalarType(value.getClass())) {
             table.set(keyPath, encodeScalar(value, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else if (value instanceof Map<?, ?> map) {
-            writeMap(table, key, map, filter, path, comment);
+            writeMap(table, key, map, path, comment);
         } else if (value instanceof Collection<?> collection) {
-            table.set(keyPath, encodeCollection(collection, filter, path));
+            table.set(keyPath, encodeCollection(collection, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else if (value.getClass().isArray()) {
-            table.set(keyPath, encodeArray(value, filter, path));
+            table.set(keyPath, encodeArray(value, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else {
-            CommentedConfig subTable = ensureTable(table, key, path, comment);
-            writeObject(subTable, value, filter, path);
+            CommentedConfig subTable = ensureTable(table, key, comment);
+            writeObject(subTable, value, ALL_FIELDS, path);
         }
     }
 
-    private static void writeMap(CommentedConfig table, String key, Map<?, ?> map, Predicate<Field> filter,
-                                 String path, String comment) {
-        CommentedConfig subTable = ensureTable(table, key, path, comment);
+    private static void writeMap(CommentedConfig table, String key, Map<?, ?> map, String path, String comment) {
+        CommentedConfig subTable = ensureTable(table, key, comment);
         Set<String> desiredKeys = new LinkedHashSet<>();
         for (Object mapKey : map.keySet()) {
             if (mapKey == null) {
@@ -381,11 +438,11 @@ public final class ConfigMapper {
                 continue;
             }
             String mapKey = String.valueOf(entry.getKey());
-            writeEntry(subTable, mapKey, entry.getValue(), filter, join(path, mapKey), null);
+            writeEntry(subTable, mapKey, entry.getValue(), join(path, mapKey), null);
         }
     }
 
-    private static CommentedConfig ensureTable(CommentedConfig table, String key, String ignoredPath, String comment) {
+    private static CommentedConfig ensureTable(CommentedConfig table, String key, String comment) {
         List<String> keyPath = List.of(key);
         Object existing = table.getRaw(keyPath);
         if (existing instanceof CommentedConfig commented) {
@@ -409,20 +466,20 @@ public final class ConfigMapper {
         }
     }
 
-    private static List<Object> encodeCollection(Collection<?> collection, Predicate<Field> filter, String path) {
+    private static List<Object> encodeCollection(Collection<?> collection, String path) {
         List<Object> result = new ArrayList<>(collection.size());
         int index = 0;
         for (Object element : collection) {
             if (element == null) {
                 throw new ConfigMappingException("TOML does not support null values at " + path + "[" + index + "]");
             }
-            result.add(encodeValue(element, filter, path + "[" + index + "]"));
+            result.add(encodeValue(element, path + "[" + index + "]"));
             index++;
         }
         return result;
     }
 
-    private static List<Object> encodeArray(Object array, Predicate<Field> filter, String path) {
+    private static List<Object> encodeArray(Object array, String path) {
         int length = Array.getLength(array);
         List<Object> result = new ArrayList<>(length);
         for (int i = 0; i < length; i++) {
@@ -430,12 +487,12 @@ public final class ConfigMapper {
             if (element == null) {
                 throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
             }
-            result.add(encodeValue(element, filter, path + "[" + i + "]"));
+            result.add(encodeValue(element, path + "[" + i + "]"));
         }
         return result;
     }
 
-    private static Object encodeValue(Object value, Predicate<Field> filter, String path) {
+    private static Object encodeValue(Object value, String path) {
         if (isScalarType(value.getClass())) {
             return encodeScalar(value, path);
         }
@@ -449,19 +506,19 @@ public final class ConfigMapper {
                     continue;
                 }
                 String key = String.valueOf(entry.getKey());
-                writeEntry(result, key, entry.getValue(), filter, join(path, key), null);
+                writeEntry(result, key, entry.getValue(), join(path, key), null);
             }
             return result;
         }
         if (value instanceof Collection<?> collection) {
-            return encodeCollection(collection, filter, path);
+            return encodeCollection(collection, path);
         }
         if (value.getClass().isArray()) {
-            return encodeArray(value, filter, path);
+            return encodeArray(value, path);
         }
 
         CommentedConfig result = TomlFormat.newConfig();
-        writeObject(result, value, filter, path);
+        writeObject(result, value, ALL_FIELDS, path);
         return result;
     }
 
@@ -476,6 +533,96 @@ public final class ConfigMapper {
             return value;
         }
         throw new ConfigMappingException("Unsupported config value type '" + value.getClass().getName() + "' at " + path);
+    }
+
+    private static Object deepCopyValue(Object value) {
+        if (value == null) {
+            return null;
+        }
+
+        Class<?> type = value.getClass();
+        if (isScalarType(type)) {
+            return value;
+        }
+
+        if (value instanceof Collection<?> collection) {
+            Collection<Object> copy = tryInstantiateCollection(type);
+            if (copy == null) {
+                if (collection instanceof SortedSet<?> sorted) {
+                    @SuppressWarnings("unchecked")
+                    java.util.Comparator<Object> comparator = (java.util.Comparator<Object>) sorted.comparator();
+                    copy = new TreeSet<>(comparator);
+                } else if (collection instanceof Set<?>) {
+                    copy = new LinkedHashSet<>();
+                } else {
+                    copy = new ArrayList<>();
+                }
+            }
+            for (Object element : collection) {
+                copy.add(deepCopyValue(element));
+            }
+            return copy;
+        }
+
+        if (value instanceof Map<?, ?> map) {
+            Map<Object, Object> copy = tryInstantiateMap(type);
+            if (copy == null) {
+                if (map instanceof SortedMap<?, ?> sorted) {
+                    @SuppressWarnings("unchecked")
+                    java.util.Comparator<Object> comparator = (java.util.Comparator<Object>) sorted.comparator();
+                    copy = new TreeMap<>(comparator);
+                } else {
+                    copy = new LinkedHashMap<>();
+                }
+            }
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                copy.put(deepCopyValue(entry.getKey()), deepCopyValue(entry.getValue()));
+            }
+            return copy;
+        }
+
+        if (type.isArray()) {
+            int length = Array.getLength(value);
+            Object copy = Array.newInstance(type.getComponentType(), length);
+            for (int i = 0; i < length; i++) {
+                Array.set(copy, i, deepCopyValue(Array.get(value, i)));
+            }
+            return copy;
+        }
+
+        Object copy = instantiate(type, type.getSimpleName());
+        for (Field field : fieldsOf(type)) {
+            try {
+                field.set(copy, deepCopyValue(field.get(value)));
+            } catch (ReflectiveOperationException | RuntimeException e) {
+                throw new ConfigMappingException("Failed to copy field '" + field.getName() + "'", e);
+            }
+        }
+        return copy;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Collection<Object> tryInstantiateCollection(Class<?> type) {
+        try {
+            if (!type.isInterface() && !Modifier.isAbstract(type.getModifiers())) {
+                return (Collection<Object>) type.getDeclaredConstructor().newInstance();
+            }
+        } catch (ReflectiveOperationException ignored) {
+            // Fall back to a standard collection below.
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<Object, Object> tryInstantiateMap(Class<?> type) {
+        try {
+            if (!type.isInterface() && !Modifier.isAbstract(type.getModifiers())) {
+                return (Map<Object, Object>) type.getDeclaredConstructor().newInstance();
+            }
+        } catch (ReflectiveOperationException ignored) {
+            // Fall back to a standard map below.
+        }
+        return null;
     }
 
     private static Object instantiate(Class<?> type, String path) {

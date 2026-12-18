@@ -11,7 +11,10 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Marks a field, or every field on a class, as syncable.
+ * Marks a field, or every field on a config class, as syncable from the server to clients.
+ *
+ * <p>Annotating a field syncs that field's whole value, including nested objects, collections,
+ * and maps. Annotating the config class syncs every field.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target({ElementType.FIELD, ElementType.TYPE})

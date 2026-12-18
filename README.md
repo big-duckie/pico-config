@@ -207,6 +207,8 @@ If a config file fails to load, Pico Config logs the error, keeps the default va
 
 TOML cannot represent `null`, so `null` values are skipped when writing, and `null` entries in collections/arrays or null map keys throw a mapping error.
 
+Map keys may be `String`, boxed primitives, or enums. They are stored as TOML table keys and decoded back to the declared key type. Maps with `Object` or raw keys must use `String` keys; other key types throw a mapping error.
+
 ## Comments
 
 Use `@Comment` on a field to write a comment above it in the TOML file. Existing comments in the file are preserved.

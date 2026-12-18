@@ -216,7 +216,7 @@ public final class ConfigMapper {
         }
 
         if (targetType.isArray()) {
-            return decodeArray(raw, targetType, path);
+            return decodeArray(raw, genericType, targetType, path);
         }
 
         if (targetType == Object.class) {
@@ -365,16 +365,84 @@ public final class ConfigMapper {
         Type valueType = typeArgument(genericType, 1);
         Class<?> keyClass = classOf(keyType);
         Class<?> valueClass = classOf(valueType);
+        validateMapKeyType(keyClass, path);
         Map<Object, Object> result = newMap(targetType, path);
 
         for (UnmodifiableConfig.Entry entry : config.entrySet()) {
             String keyPath = join(path, entry.getKey());
-            Object key = decode(entry.getKey(), keyType, keyClass, null, keyPath);
+            Object key = decodeMapKey(entry.getKey(), keyClass, keyPath);
             Object value = decode(entry.getRawValue(), valueType, valueClass, null, keyPath);
             result.put(key, value);
         }
 
         return result;
+    }
+
+    private static Object decodeMapKey(String key, Class<?> keyClass, String path) {
+        if (keyClass == Object.class || keyClass == String.class) {
+            return key;
+        }
+        if (keyClass == boolean.class || keyClass == Boolean.class) {
+            if ("true".equals(key)) {
+                return Boolean.TRUE;
+            }
+            if ("false".equals(key)) {
+                return Boolean.FALSE;
+            }
+            throw invalidMapKey(key, keyClass, path, null);
+        }
+        if (keyClass == char.class || keyClass == Character.class) {
+            if (key.length() == 1) {
+                return key.charAt(0);
+            }
+            throw invalidMapKey(key, keyClass, path, null);
+        }
+        if (keyClass.isEnum()) {
+            try {
+                return decodeEnum(keyClass, key, path);
+            } catch (ConfigMappingException e) {
+                throw invalidMapKey(key, keyClass, path, e);
+            }
+        }
+        if (isNumericType(keyClass)) {
+            if (keyClass == float.class || keyClass == Float.class) {
+                try {
+                    return Float.parseFloat(key);
+                } catch (NumberFormatException e) {
+                    throw invalidMapKey(key, keyClass, path, e);
+                }
+            }
+            if (keyClass == double.class || keyClass == Double.class) {
+                try {
+                    return Double.parseDouble(key);
+                } catch (NumberFormatException e) {
+                    throw invalidMapKey(key, keyClass, path, e);
+                }
+            }
+            try {
+                return convertNumber(Long.parseLong(key), keyClass, path);
+            } catch (NumberFormatException e) {
+                throw invalidMapKey(key, keyClass, path, e);
+            }
+        }
+        throw new ConfigMappingException("Unsupported config map key type '" + keyClass.getName() + "' at " + path);
+    }
+
+    private static void validateMapKeyType(Class<?> keyClass, String path) {
+        if (keyClass == Object.class
+                || keyClass == String.class
+                || keyClass == boolean.class || keyClass == Boolean.class
+                || keyClass == char.class || keyClass == Character.class
+                || keyClass.isEnum()
+                || isNumericType(keyClass)) {
+            return;
+        }
+        throw new ConfigMappingException("Unsupported config map key type '" + keyClass.getName() + "' at " + path
+                + ". Supported key types are String, booleans, characters, numbers, enums, and untyped String keys");
+    }
+
+    private static ConfigMappingException invalidMapKey(String key, Class<?> keyClass, String path, Throwable cause) {
+        return new ConfigMappingException("Invalid " + keyClass.getSimpleName() + " map key '" + key + "' at " + path, cause);
     }
 
     @SuppressWarnings("unchecked")
@@ -385,19 +453,22 @@ public final class ConfigMapper {
         return new LinkedHashMap<>();
     }
 
-    private static Object decodeArray(Object raw, Class<?> arrayType, String path) {
+    private static Object decodeArray(Object raw, Type genericType, Class<?> arrayType, String path) {
         if (!(raw instanceof List<?> rawList)) {
             throw mismatch(path, "an array", raw);
         }
 
-        Class<?> componentType = arrayType.getComponentType();
-        Object array = Array.newInstance(componentType, rawList.size());
+        Type elementType = genericType instanceof GenericArrayType arrayTypeGeneric
+                ? arrayTypeGeneric.getGenericComponentType()
+                : arrayType.getComponentType();
+        Class<?> elementClass = classOf(elementType);
+        Object array = Array.newInstance(elementClass, rawList.size());
         for (int i = 0; i < rawList.size(); i++) {
             Object element = rawList.get(i);
             if (element == null) {
                 throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
             }
-            Array.set(array, i, decode(element, componentType, componentType, null, path + "[" + i + "]"));
+            Array.set(array, i, decode(element, elementType, elementClass, null, path + "[" + i + "]"));
         }
         return array;
     }
@@ -439,23 +510,25 @@ public final class ConfigMapper {
 
             Comment comment = field.getAnnotation(Comment.class);
             String commentText = comment == null || comment.value().isEmpty() ? null : comment.value();
-            writeEntry(table, field.getName(), value, join(path, field.getName()), commentText);
+            writeEntry(table, field.getName(), value, field.getGenericType(), join(path, field.getName()), commentText);
         }
     }
 
-    private static void writeEntry(CommentedConfig table, String key, Object value, String path, String comment) {
+    private static void writeEntry(CommentedConfig table, String key, Object value, Type declaredType,
+                                   String path, String comment) {
         List<String> keyPath = List.of(key);
+        Type valueType = declaredType == null ? value.getClass() : declaredType;
 
         if (isScalarType(value.getClass())) {
             table.set(keyPath, encodeScalar(value, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else if (value instanceof Map<?, ?> map) {
-            writeMap(table, key, map, path, comment);
+            writeMap(table, key, map, valueType, path, comment);
         } else if (value instanceof Collection<?> collection) {
-            table.set(keyPath, encodeCollection(collection, path));
+            table.set(keyPath, encodeCollection(collection, valueType, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else if (value.getClass().isArray()) {
-            table.set(keyPath, encodeArray(value, path));
+            table.set(keyPath, encodeArray(value, valueType, path));
             setCommentIfAbsent(table, keyPath, comment);
         } else {
             CommentedConfig subTable = ensureTable(table, key, comment);
@@ -463,14 +536,15 @@ public final class ConfigMapper {
         }
     }
 
-    private static void writeMap(CommentedConfig table, String key, Map<?, ?> map, String path, String comment) {
+    private static void writeMap(CommentedConfig table, String key, Map<?, ?> map, Type declaredType,
+                                 String path, String comment) {
+        Class<?> keyClass = classOf(typeArgument(declaredType, 0));
+        Type valueType = typeArgument(declaredType, 1);
+        validateMapKeyType(keyClass, path);
         CommentedConfig subTable = ensureTable(table, key, comment);
         Set<String> desiredKeys = new LinkedHashSet<>();
         for (Object mapKey : map.keySet()) {
-            if (mapKey == null) {
-                throw new ConfigMappingException("TOML does not support null map keys at " + path);
-            }
-            desiredKeys.add(String.valueOf(mapKey));
+            desiredKeys.add(encodeMapKey(mapKey, keyClass, path));
         }
 
         List<String> existingKeys = new ArrayList<>();
@@ -487,9 +561,37 @@ public final class ConfigMapper {
             if (entry.getValue() == null) {
                 continue;
             }
-            String mapKey = String.valueOf(entry.getKey());
-            writeEntry(subTable, mapKey, entry.getValue(), join(path, mapKey), null);
+            String mapKey = encodeMapKey(entry.getKey(), keyClass, path);
+            writeEntry(subTable, mapKey, entry.getValue(), valueType, join(path, mapKey), null);
         }
+    }
+
+    private static String encodeMapKey(Object key, Class<?> keyClass, String path) {
+        if (key == null) {
+            throw new ConfigMappingException("TOML does not support null map keys at " + path);
+        }
+        if (keyClass == Object.class || keyClass == String.class) {
+            if (key instanceof String stringKey) {
+                return stringKey;
+            }
+            throw new ConfigMappingException("Map with untyped or String keys at " + path
+                    + " must use String keys, but found " + key.getClass().getName());
+        }
+        if (!keyClass.isInstance(key)) {
+            throw new ConfigMappingException("Map key '" + key + "' at " + path
+                    + " is not a " + keyClass.getSimpleName());
+        }
+        if (key instanceof Enum<?> enumKey) {
+            return enumKey.name();
+        }
+        if (key instanceof Character character) {
+            return String.valueOf(character);
+        }
+        if (key instanceof Boolean || key instanceof Number) {
+            return key.toString();
+        }
+        throw new ConfigMappingException("Unsupported config map key type '" + key.getClass().getName()
+                + "' at " + path);
     }
 
     private static CommentedConfig ensureTable(CommentedConfig table, String key, String comment) {
@@ -516,20 +618,29 @@ public final class ConfigMapper {
         }
     }
 
-    private static List<Object> encodeCollection(Collection<?> collection, String path) {
+    private static List<Object> encodeCollection(Collection<?> collection, Type declaredType, String path) {
+        Type elementType = typeArgument(declaredType, 0);
         List<Object> result = new ArrayList<>(collection.size());
         int index = 0;
         for (Object element : collection) {
             if (element == null) {
                 throw new ConfigMappingException("TOML does not support null values at " + path + "[" + index + "]");
             }
-            result.add(encodeValue(element, path + "[" + index + "]"));
+            result.add(encodeValue(element, elementType, path + "[" + index + "]"));
             index++;
         }
         return result;
     }
 
-    private static List<Object> encodeArray(Object array, String path) {
+    private static List<Object> encodeArray(Object array, Type declaredType, String path) {
+        Type elementType;
+        if (declaredType instanceof GenericArrayType arrayType) {
+            elementType = arrayType.getGenericComponentType();
+        } else if (declaredType instanceof Class<?> arrayClass && arrayClass.isArray()) {
+            elementType = arrayClass.getComponentType();
+        } else {
+            elementType = array.getClass().getComponentType();
+        }
         int length = Array.getLength(array);
         List<Object> result = new ArrayList<>(length);
         for (int i = 0; i < length; i++) {
@@ -537,34 +648,34 @@ public final class ConfigMapper {
             if (element == null) {
                 throw new ConfigMappingException("TOML does not support null values at " + path + "[" + i + "]");
             }
-            result.add(encodeValue(element, path + "[" + i + "]"));
+            result.add(encodeValue(element, elementType, path + "[" + i + "]"));
         }
         return result;
     }
 
-    private static Object encodeValue(Object value, String path) {
+    private static Object encodeValue(Object value, Type declaredType, String path) {
         if (isScalarType(value.getClass())) {
             return encodeScalar(value, path);
         }
         if (value instanceof Map<?, ?> map) {
             CommentedConfig result = TomlFormat.newConfig();
+            Class<?> keyClass = classOf(typeArgument(declaredType, 0));
+            Type valueType = typeArgument(declaredType, 1);
+            validateMapKeyType(keyClass, path);
             for (Map.Entry<?, ?> entry : map.entrySet()) {
-                if (entry.getKey() == null) {
-                    throw new ConfigMappingException("TOML does not support null map keys at " + path);
-                }
+                String key = encodeMapKey(entry.getKey(), keyClass, path);
                 if (entry.getValue() == null) {
                     continue;
                 }
-                String key = String.valueOf(entry.getKey());
-                writeEntry(result, key, entry.getValue(), join(path, key), null);
+                writeEntry(result, key, entry.getValue(), valueType, join(path, key), null);
             }
             return result;
         }
         if (value instanceof Collection<?> collection) {
-            return encodeCollection(collection, path);
+            return encodeCollection(collection, declaredType, path);
         }
         if (value.getClass().isArray()) {
-            return encodeArray(value, path);
+            return encodeArray(value, declaredType, path);
         }
 
         CommentedConfig result = TomlFormat.newConfig();

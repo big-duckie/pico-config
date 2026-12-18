@@ -170,7 +170,7 @@ MyMod.CONFIG.save();
 | Method | Default | Purpose |
 | --- | --- | --- |
 | `getName()` | required | Base name used in the file name. |
-| `getModid()` | `null` | Mod id used to match sync payloads. Set this if you use syncing. |
+| `getModid()` | `null` | Mod id used to match sync payloads. Required and must be non-blank if the config uses syncing. |
 | `getType()` | `ConfigType.COMMON` | Side activation: `COMMON`, `CLIENT`, or `SERVER`. |
 | `getDirectory()` | `""` | Subdirectory under the config directory. |
 | `getExtension()` | `"toml"` | File extension without a leading dot. |
@@ -269,7 +269,7 @@ public final class SyncedConfig implements Config {
 How syncing behaves:
 
 - On join, the server sends the current values of active `COMMON`/`SERVER` configs with syncable fields.
-- On the client, received values are applied to the matching config. Configs are matched by `getModid()`, `getName()`, and `getType()`.
+- On the client, received values are applied to the matching config. Configs are matched by `getModid()`, `getName()`, and `getType()`. Synced configs must use a non-blank mod id, and that identity must be unique among registered configs.
 - When the server changes and saves a config, updated values are broadcast to clients.
 - The client keeps its own local values for synced fields so it can restore them when leaving the server. Local files are not overwritten with server values.
 - If client code changes a synced field and calls `save()`, the new local value is written to disk, but the in-memory value is restored to the server's value while still connected. The saved local value is used after disconnecting.
@@ -278,7 +278,7 @@ How syncing behaves:
 ## Saving and Lifecycle Notes
 
 - `config.save()` writes the config to its file. On an active server, changes to syncable configs are also broadcast to clients.
-- Unregistered config instances can still be saved directly, but registering is recommended so load/error handling applies.
+- Unregistered config instances can still be saved directly, unless their path is managed by a registered config. Registering is recommended so load/error handling applies.
 - `SERVER` configs registered before the server starts are loaded when the server starts and reset to defaults and deactivated when it stops.
 - Loader entrypoints (`PicoConfigFabric` / `PicoConfigNeoForge`) handle loader networking and lifecycle hooks; most mods only need to call `PicoConfig.register(...)`.
 - A failed load keeps defaults in memory and blocks writes to the original file to avoid overwriting a broken config.

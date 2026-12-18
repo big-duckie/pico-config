@@ -61,7 +61,9 @@ public final class PicoConfig {
      * their default values and load later when they become active. A failed load keeps
      * defaults and blocks writes to the original file.
      *
-     * @throws IllegalStateException if another config is already registered at the same path
+     * @throws IllegalStateException if another config is already registered at the same path,
+     *                               a syncable config has a blank mod id, or a sync identity
+     *                               conflicts with another registered config
      */
     @SuppressWarnings("unused")
     public static <T extends Config> T register(Class<T> configClass) {
@@ -71,29 +73,37 @@ public final class PicoConfig {
         ConfigType type = Objects.requireNonNull(defaults.getType(), "Config type must not be null");
         Path path = getConfigPath(defaults);
         Path normalizedPath = path.toAbsolutePath().normalize();
+        String name = defaults.getName();
+        String modid = normalizeModid(defaults.getModid());
+        boolean syncable = ConfigMapper.hasSyncableFields(defaults);
 
         T result;
         synchronized (LOCK) {
-            if (!CLAIMED_PATHS.add(normalizedPath)) {
+            if (CLAIMED_PATHS.contains(normalizedPath)) {
                 throw new IllegalStateException("A config is already registered at " + normalizedPath);
             }
+            validateSyncIdentity(name, modid, type, syncable);
+            CLAIMED_PATHS.add(normalizedPath);
 
             if (isActive(type)) {
                 LoadResult<T> loaded = loadIntoNewInstance(configClass, defaults, path);
                 if (loaded.success()) {
-                    Registration registration = new Registration(loaded.config(), path, type, loaded.tree(), false, true);
+                    Registration registration = new Registration(loaded.config(), path, name, modid, type,
+                            loaded.tree(), false, true);
                     result = loaded.config();
                     REGISTRATIONS.put(result, registration);
                     CONFIGURATIONS.add(result);
                 } else {
                     T fallback = instantiateConfig(configClass);
-                    Registration registration = new Registration(fallback, path, type, null, true, true);
+                    Registration registration = new Registration(fallback, path, name, modid, type,
+                            null, true, true);
                     result = fallback;
                     REGISTRATIONS.put(result, registration);
                     CONFIGURATIONS.add(result);
                 }
             } else {
-                Registration registration = new Registration(defaults, path, type, null, false, false);
+                Registration registration = new Registration(defaults, path, name, modid, type,
+                        null, false, false);
                 result = defaults;
                 REGISTRATIONS.put(result, registration);
                 CONFIGURATIONS.add(result);
@@ -108,7 +118,8 @@ public final class PicoConfig {
      *
      * <p>Registered configs skip saving when inactive or after a load failure. Synced
      * configs write local values for synced fields and keep received server values separate.
-     * Unregistered instances write directly using their computed path.
+     * Unregistered instances write directly unless that path is already claimed by a
+     * registered config.
      */
     public static <T extends Config> void writeConfig(Class<T> configClass, T instance) {
         Objects.requireNonNull(configClass, "configClass");
@@ -327,11 +338,9 @@ public final class PicoConfig {
     private static Registration findSyncRegistration(String modid, String name, String typeId) {
         String wantedModid = modid == null ? "" : modid;
         for (Registration registration : REGISTRATIONS.values()) {
-            Config config = registration.config;
-            String configModid = config.getModid() == null ? "" : config.getModid();
-            if (configModid.equals(wantedModid)
-                    && config.getName().equals(name)
-                    && config.getType().id().equals(typeId)) {
+            if (registration.syncModid.equals(wantedModid)
+                    && registration.name.equals(name)
+                    && registration.type.id().equals(typeId)) {
                 return registration;
             }
         }
@@ -374,6 +383,48 @@ public final class PicoConfig {
                 }
             }
         }
+    }
+
+    private static void validateSyncIdentity(String name, String modid, ConfigType type, boolean syncable) {
+        if (syncable && modid.isBlank()) {
+            throw new IllegalStateException("Config '" + name
+                    + "' has synced fields and must return a non-blank mod id");
+        }
+
+        for (Registration registration : REGISTRATIONS.values()) {
+            boolean existingSyncable = ConfigMapper.hasSyncableFields(registration.config);
+            if (!syncable && !existingSyncable) {
+                continue;
+            }
+            if (modid.equals(registration.syncModid)
+                    && name.equals(registration.name)
+                    && type == registration.type) {
+                throw new IllegalStateException("A config with sync identity modId='" + modid
+                        + "', name='" + name + "', type=" + type.id()
+                        + " is already registered");
+            }
+        }
+    }
+
+    private static String normalizeModid(String modid) {
+        return modid == null ? "" : modid;
+    }
+
+    /**
+     * Returns the stable sync identity captured when a config was registered.
+     */
+    static SyncMetadata syncMetadata(Config config) {
+        synchronized (LOCK) {
+            Registration registration = REGISTRATIONS.get(config);
+            if (registration != null) {
+                return new SyncMetadata(registration.syncModid, registration.name, registration.type);
+            }
+            ConfigType type = Objects.requireNonNull(config.getType(), "Config type must not be null");
+            return new SyncMetadata(normalizeModid(config.getModid()), config.getName(), type);
+        }
+    }
+
+    record SyncMetadata(String modid, String name, ConfigType type) {
     }
 
     private static boolean isActive(ConfigType type) {
@@ -466,6 +517,13 @@ public final class PicoConfig {
 
     private static void writeUnregistered(Config instance) {
         Path path = getConfigPath(instance);
+        Path normalizedPath = path.toAbsolutePath().normalize();
+        if (CLAIMED_PATHS.contains(normalizedPath)) {
+            LOGGER.error("Not saving unregistered config '{}' because {} is managed by a registered config",
+                    instance.getName(), normalizedPath);
+            return;
+        }
+
         CommentedConfig tree;
         if (Files.exists(path)) {
             try {
@@ -535,6 +593,8 @@ public final class PicoConfig {
     private static final class Registration {
         private final Config config;
         private final Path path;
+        private final String name;
+        private final String syncModid;
         private final ConfigType type;
         private CommentedConfig tree;
         private boolean loadFailed;
@@ -545,10 +605,12 @@ public final class PicoConfig {
         private long lastAppliedSyncRevision = Long.MIN_VALUE;
         private boolean syncing;
 
-        private Registration(Config config, Path path, ConfigType type, CommentedConfig tree,
-                             boolean loadFailed, boolean active) {
+        private Registration(Config config, Path path, String name, String syncModid, ConfigType type,
+                             CommentedConfig tree, boolean loadFailed, boolean active) {
             this.config = config;
             this.path = path;
+            this.name = name;
+            this.syncModid = syncModid;
             this.type = type;
             this.tree = tree;
             this.loadFailed = loadFailed;

@@ -127,9 +127,10 @@ public final class PicoConfigSync {
         }
 
         String toml = ConfigMapper.writeToString(config, ConfigMapper.syncFilter(config));
-        String modid = config.getModid() == null ? "" : config.getModid();
-        String name = config.getName();
-        String typeId = config.getType().id();
+        PicoConfig.SyncMetadata identity = PicoConfig.syncMetadata(config);
+        String modid = identity.modid();
+        String name = identity.name();
+        String typeId = identity.type().id();
         long revision = PicoConfig.nextSyncRevision(config);
 
         try {

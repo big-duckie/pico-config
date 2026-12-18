@@ -112,6 +112,7 @@ public final class PicoConfigSync {
     /**
      * Returns whether the player owns the integrated singleplayer server.
      */
+    @SuppressWarnings("BooleanMethodIsAlwaysInverted")
     public static boolean isLocalIntegratedPlayer(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         return server != null && server.isSingleplayerOwner(player.getGameProfile());

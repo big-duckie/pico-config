@@ -20,6 +20,7 @@ public final class PicoConfigFabricClient implements ClientModInitializer {
     /**
      * Registers the sync payload receiver and disconnect handler on the client thread.
      */
+    @SuppressWarnings("resource")
     @Override
     public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(SyncPayload.TYPE, (payload, context) ->

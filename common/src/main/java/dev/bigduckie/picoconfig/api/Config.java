@@ -78,7 +78,7 @@ public interface Config {
      *
      * @return the mod id, or {@code null} when unset
      */
-    @SuppressWarnings("unused")
+    @SuppressWarnings({"unused", "SameReturnValue"})
     @Nullable
     default String getModid() {
         return null;
@@ -89,6 +89,7 @@ public interface Config {
      *
      * @return the extension, defaulting to {@code "toml"}
      */
+    @SuppressWarnings("SameReturnValue")
     default String getExtension() {
         return "toml";
     }
@@ -98,6 +99,7 @@ public interface Config {
      *
      * @return the subdirectory, defaulting to an empty string for the root
      */
+    @SuppressWarnings("SameReturnValue")
     default String getDirectory() {
         return "";
     }
@@ -107,6 +109,7 @@ public interface Config {
      *
      * @return the config type, defaulting to {@link ConfigType#COMMON}
      */
+    @SuppressWarnings("SameReturnValue")
     default ConfigType getType() {
         return ConfigType.COMMON;
     }

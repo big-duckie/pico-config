@@ -241,12 +241,27 @@ public final class PicoConfig {
     }
 
     /**
+     * Returns the next monotonically increasing sync revision for a registered config.
+     */
+    static long nextSyncRevision(Config config) {
+        synchronized (LOCK) {
+            Registration registration = REGISTRATIONS.get(config);
+            if (registration == null) {
+                return 0L;
+            }
+            return ++registration.syncRevision;
+        }
+    }
+
+    /**
      * Applies received sync values to a matching registered config on the client.
      *
      * <p>Saves the original local values on first sync so
-     * {@link #restoreSyncedConfigs()} can put them back.
+     * {@link #restoreSyncedConfigs()} can put them back. Updates with a revision at or below
+     * the last applied revision are ignored.
      */
-    static void applySyncedConfig(String modid, String name, String typeId, UnmodifiableConfig source) {
+    static void applySyncedConfig(String modid, String name, String typeId, long revision,
+                                  UnmodifiableConfig source) {
         synchronized (LOCK) {
             Registration registration = findSyncRegistration(modid, name, typeId);
             if (registration == null) {
@@ -257,6 +272,11 @@ public final class PicoConfig {
 
             Config live = registration.config;
             if (!ConfigMapper.hasSyncableFields(live)) {
+                return;
+            }
+            if (revision <= registration.lastAppliedSyncRevision) {
+                LOGGER.debug("Ignoring outdated synced config '{}' ({}) at revision {} (already applied {})",
+                        name, typeId, revision, registration.lastAppliedSyncRevision);
                 return;
             }
 
@@ -275,6 +295,7 @@ public final class PicoConfig {
             ConfigMapper.copyFilteredState(candidate, live, filter);
             registration.syncOriginal = original;
             registration.syncServer = ConfigMapper.deepCopy(candidate);
+            registration.lastAppliedSyncRevision = revision;
             registration.syncing = true;
         }
     }
@@ -296,6 +317,7 @@ public final class PicoConfig {
                 } finally {
                     registration.syncOriginal = null;
                     registration.syncServer = null;
+                    registration.lastAppliedSyncRevision = Long.MIN_VALUE;
                     registration.syncing = false;
                 }
             }
@@ -519,6 +541,8 @@ public final class PicoConfig {
         private boolean active;
         private Object syncOriginal;
         private Object syncServer;
+        private long syncRevision;
+        private long lastAppliedSyncRevision = Long.MIN_VALUE;
         private boolean syncing;
 
         private Registration(Config config, Path path, ConfigType type, CommentedConfig tree,

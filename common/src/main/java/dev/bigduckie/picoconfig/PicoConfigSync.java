@@ -28,7 +28,7 @@ import java.util.Objects;
 
 public final class PicoConfigSync {
     /** Sync protocol version sent with payloads and checked on receive. */
-    public static final int PROTOCOL_VERSION = 1;
+    public static final int PROTOCOL_VERSION = 2;
     private static final Logger LOGGER = LogManager.getLogger(PicoConfigSync.class);
     private static volatile ConfigSyncTransport transport;
 
@@ -95,7 +95,8 @@ public final class PicoConfigSync {
         }
 
         try {
-            PicoConfig.applySyncedConfig(decoded.modid(), decoded.name(), decoded.typeId(), source);
+            PicoConfig.applySyncedConfig(decoded.modid(), decoded.name(), decoded.typeId(),
+                    decoded.revision(), source);
         } catch (Exception e) {
             LOGGER.warn("Failed to apply synced config '{}'", decoded.name(), e);
         }
@@ -129,6 +130,7 @@ public final class PicoConfigSync {
         String modid = config.getModid() == null ? "" : config.getModid();
         String name = config.getName();
         String typeId = config.getType().id();
+        long revision = PicoConfig.nextSyncRevision(config);
 
         try {
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
@@ -136,6 +138,7 @@ public final class PicoConfigSync {
                 out.writeUTF(modid);
                 out.writeUTF(name);
                 out.writeUTF(typeId);
+                out.writeLong(revision);
                 byte[] tomlBytes = toml.getBytes(StandardCharsets.UTF_8);
                 out.writeInt(tomlBytes.length);
                 out.write(tomlBytes);
@@ -178,6 +181,7 @@ public final class PicoConfigSync {
             String modid = in.readUTF();
             String name = in.readUTF();
             String typeId = in.readUTF();
+            long revision = in.readLong();
             int tomlLength = in.readInt();
             if (tomlLength < 0 || tomlLength > SyncPayload.MAX_DATA_SIZE) {
                 throw new IOException("Invalid synced TOML length: " + tomlLength);
@@ -187,10 +191,10 @@ public final class PicoConfigSync {
                 throw new IOException("Truncated synced TOML data");
             }
             String toml = new String(tomlBytes, StandardCharsets.UTF_8);
-            return new DecodedPayload(modid, name, typeId, toml);
+            return new DecodedPayload(modid, name, typeId, revision, toml);
         }
     }
 
-    private record DecodedPayload(String modid, String name, String typeId, String toml) {
+    private record DecodedPayload(String modid, String name, String typeId, long revision, String toml) {
     }
 }

@@ -16,7 +16,7 @@ import org.jetbrains.annotations.NotNull;
  * Versioned envelope for server-to-client config sync packets.
  *
  * @param protocolVersion sync protocol version sent by the server
- * @param data encoded mod id, config name, type id, and TOML values
+ * @param data encoded mod id, config name, type id, revision, and TOML values
  */
 public record SyncPayload(int protocolVersion, byte[] data) implements CustomPacketPayload {
     /** Maximum allowed size of {@link #data()} in bytes. */

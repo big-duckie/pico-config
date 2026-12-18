@@ -273,7 +273,7 @@ How syncing behaves:
 - When the server changes and saves a config, updated values are broadcast to clients.
 - The client keeps its own local values for synced fields so it can restore them when leaving the server. Local files are not overwritten with server values.
 - If client code changes a synced field and calls `save()`, the new local value is written to disk, but the in-memory value is restored to the server's value while still connected. The saved local value is used after disconnecting.
-- Payloads are ignored if the config is not registered on the client, the protocol version differs, or the data is malformed.
+- Payloads are ignored if the config is not registered on the client, the protocol version differs, the data is malformed, or the payload revision is older than the last applied revision.
 
 ## Saving and Lifecycle Notes
 

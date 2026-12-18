@@ -30,5 +30,5 @@ There is currently no test suite configured. `fabric` has Mod Menu and Forge Con
 ## Conventions
 
 - License is LGPL-3.0-or-later; source files start with the existing `SPDX-FileCopyrightText` / `SPDX-License-Identifier` header.
-- Mixin config lives in `common/src/main/resources/pico_config.mixins.json`; mixin package is `dev.bigduckie.picoconfig.mixin` (currently contains no mixins).
+- No mixin configuration is currently used. Do not declare `pico_config.mixins.json` in loader metadata unless a mixin config is added.
 - Keep the library lightweight: avoid adding unnecessary runtime dependencies to `common` or platform jars.

@@ -47,10 +47,11 @@ processResources {
 }
 
 shadowJar {
-    configurations = [project.configurations.shadowBundle]
+    configurations.add(project.configurations.shadowBundle)
     archiveClassifier = 'dev-shadow'
 }
 
 remapJar {
+    //noinspection GroovyAssignabilityCheck
     inputFile.set shadowJar.archiveFile
 }

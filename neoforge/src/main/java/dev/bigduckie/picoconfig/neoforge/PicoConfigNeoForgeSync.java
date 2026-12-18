@@ -17,7 +17,6 @@ import net.neoforged.neoforge.event.server.ServerStartingEvent;
 import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
-import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
 /**
  * Registers NeoForge networking and game event hooks for config syncing.
@@ -98,6 +97,6 @@ public final class PicoConfigNeoForgeSync {
      */
     private static boolean canSync(ServerPlayer player) {
         return !PicoConfigSync.isLocalIntegratedPlayer(player)
-                && NetworkRegistry.hasChannel(player.connection, SyncPayload.ID);
+                && player.connection.hasChannel(SyncPayload.TYPE);
     }
 }

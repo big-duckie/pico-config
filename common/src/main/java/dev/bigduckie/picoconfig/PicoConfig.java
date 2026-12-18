@@ -217,7 +217,7 @@ public final class PicoConfig {
     @SuppressWarnings("unused")
     public static List<Config> getRegisteredConfigurations() {
         synchronized (LOCK) {
-            return Collections.unmodifiableList(new ArrayList<>(CONFIGURATIONS));
+            return List.copyOf(CONFIGURATIONS);
         }
     }
 

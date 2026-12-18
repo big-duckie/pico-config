@@ -191,7 +191,7 @@ config/my_mod-server.toml
 
 - `COMMON` loads and saves on both client and server.
 - `CLIENT` loads and saves only on the physical client.
-- `SERVER` loads when the server starts and is deactivated when the server stops.
+- `SERVER` loads when the server starts, resets to defaults when the server stops, and is deactivated while no server is running.
 
 If a config file fails to load, Pico Config logs the error, keeps the default values, and refuses to overwrite the broken file. Fix or remove the file and restart.
 
@@ -278,7 +278,7 @@ How syncing behaves:
 
 - `config.save()` writes the config to its file. On an active server, changes to syncable configs are also broadcast to clients.
 - Unregistered config instances can still be saved directly, but registering is recommended so load/error handling applies.
-- `SERVER` configs registered before the server starts are loaded when the server starts and deactivated when it stops.
+- `SERVER` configs registered before the server starts are loaded when the server starts and reset to defaults and deactivated when it stops.
 - Loader entrypoints (`PicoConfigFabric` / `PicoConfigNeoForge`) handle loader networking and lifecycle hooks; most mods only need to call `PicoConfig.register(...)`.
 - A failed load keeps defaults in memory and blocks writes to the original file to avoid overwriting a broken config.
 

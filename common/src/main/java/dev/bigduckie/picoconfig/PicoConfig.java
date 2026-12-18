@@ -337,6 +337,12 @@ public final class PicoConfig {
             serverRunning = false;
             for (Registration registration : REGISTRATIONS.values()) {
                 if (registration.type == ConfigType.SERVER) {
+                    try {
+                        resetToDefaults(registration);
+                    } catch (Exception e) {
+                        LOGGER.error("Failed to reset server config '{}' after the server stopped",
+                                registration.config.getName(), e);
+                    }
                     registration.active = false;
                     registration.tree = null;
                 }
@@ -385,6 +391,7 @@ public final class PicoConfig {
     }
 
     private static void loadPending(Registration registration) {
+        resetToDefaults(registration);
         Path path = registration.path;
         if (!Files.exists(path)) {
             CommentedConfig tree = TomlFormat.newConfig();
@@ -424,6 +431,11 @@ public final class PicoConfig {
         registration.tree = tree;
         registration.active = true;
         registration.loadFailed = false;
+    }
+
+    private static void resetToDefaults(Registration registration) {
+        Config defaults = instantiateConfig(registration.config.getClass());
+        ConfigMapper.copyState(defaults, registration.config);
     }
 
     private static void writeUnregistered(Config instance) {

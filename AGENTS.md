@@ -25,7 +25,7 @@ Use Java 21; Gradle wrapper is 9.5.1.
 - Run a dev client: `./gradlew :fabric:runClient` or `./gradlew :neoforge:runClient`
 - Run a dev server: `./gradlew :fabric:runServer` or `./gradlew :neoforge:runServer`
 
-There is currently no test suite configured. `fabric` has Mod Menu and Forge Config API Port as local runtime mods for compatibility testing; they are not library dependencies.
+TODO: Add automated tests for config mapping, lifecycle, syncing, and packaging. There is currently no test suite configured. `fabric` has Mod Menu and Forge Config API Port as local runtime mods for compatibility testing; they are not library dependencies.
 
 ## Conventions
 

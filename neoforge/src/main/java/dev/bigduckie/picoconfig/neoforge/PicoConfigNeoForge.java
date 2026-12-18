@@ -10,7 +10,7 @@ import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.loading.FMLEnvironment;
 
-import dev.bigduckie.picoconfig.PicoConfigMod;
+import dev.bigduckie.picoconfig.PicoConfig;
 
 /**
  * NeoForge mod entrypoint for Pico Config.
@@ -18,15 +18,12 @@ import dev.bigduckie.picoconfig.PicoConfigMod;
  * <p>Initializes shared code, registers sync networking and game events, and adds client
  * handlers on a physical client.
  */
-@Mod(PicoConfigMod.MOD_ID)
+@Mod(PicoConfig.MOD_ID)
 public final class PicoConfigNeoForge {
     /**
      * Runs common setup and registers NeoForge sync hooks.
      */
     public PicoConfigNeoForge(IEventBus modEventBus) {
-        // Run our common setup.
-        PicoConfigMod.init();
-
         PicoConfigNeoForgeSync.registerPayloads(modEventBus);
         PicoConfigNeoForgeSync.registerGameEvents();
 

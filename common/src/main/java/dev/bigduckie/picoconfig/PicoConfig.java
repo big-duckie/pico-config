@@ -27,7 +27,6 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -44,6 +43,8 @@ import java.util.function.Predicate;
  * {@code <name>-<type>.<extension>}.
  */
 public final class PicoConfig {
+    /** Namespace used for mod resources and network payload ids. */
+    public static final String MOD_ID = "pico_config";
     private static final Logger LOGGER = LogManager.getLogger(PicoConfig.class);
     static final Object LOCK = new Object();
     private static final Map<Config, Registration> REGISTRATIONS = new IdentityHashMap<>();

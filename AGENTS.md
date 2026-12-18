@@ -4,7 +4,7 @@ Pico Config is a lightweight, JiJ-friendly multiplatform config library built wi
 
 ## Modules and wiring
 
-- `common/`: loader-agnostic code and resources. Root package `dev.bigduckie.picoconfig`; common entrypoint is `PicoConfigMod.init()`.
+- `common/`: loader-agnostic code and resources. Root package `dev.bigduckie.picoconfig`; the shared mod id is `PicoConfig.MOD_ID`.
 - `fabric/`: Fabric entrypoints (`PicoConfigFabric`, `PicoConfigFabricClient`) call into common; `fabric.mod.json` expands `${version}`.
 - `neoforge/`: NeoForge `@Mod` entrypoint (`PicoConfigNeoForge`) calls into common; `META-INF/neoforge.mods.toml` expands `${version}`.
 - Platform jars bundle `common` through the `shadowBundle` configuration and `shadowJar`/`remapJar`; do not hand-edit build outputs.

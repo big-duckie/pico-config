@@ -7,8 +7,6 @@ package dev.bigduckie.picoconfig.fabric;
 
 import net.fabricmc.api.ModInitializer;
 
-import dev.bigduckie.picoconfig.PicoConfigMod;
-
 /**
  * Fabric mod entrypoint for Pico Config.
  *
@@ -24,8 +22,6 @@ public final class PicoConfigFabric implements ModInitializer {
         // However, some things (like resources) may still be uninitialized.
         // Proceed with mild caution.
 
-        // Run our common setup.
-        PicoConfigMod.init();
         PicoConfigFabricSync.initCommon();
     }
 }

@@ -167,13 +167,13 @@ MyMod.CONFIG.save();
 
 `Config` provides these methods with sensible defaults:
 
-| Method | Default | Purpose |
-| --- | --- | --- |
-| `getName()` | required | Base name used in the file name. |
-| `getModid()` | `null` | Mod id used to match sync payloads. Required and must be non-blank if the config uses syncing. |
-| `getType()` | `ConfigType.COMMON` | Side activation: `COMMON`, `CLIENT`, or `SERVER`. |
-| `getDirectory()` | `""` | Subdirectory under the config directory. |
-| `getExtension()` | `"toml"` | File extension without a leading dot. |
+| Method           | Default             | Purpose                                                                                        |
+|------------------|---------------------|------------------------------------------------------------------------------------------------|
+| `getName()`      | required            | Base name used in the file name.                                                               |
+| `getModid()`     | `null`              | Mod id used to match sync payloads. Required and must be non-blank if the config uses syncing. |
+| `getType()`      | `ConfigType.COMMON` | Side activation: `COMMON`, `CLIENT`, or `SERVER`.                                              |
+| `getDirectory()` | `""`                | Subdirectory under the config directory.                                                       |
+| `getExtension()` | `"toml"`            | File extension without a leading dot.                                                          |
 
 File names follow the pattern:
 

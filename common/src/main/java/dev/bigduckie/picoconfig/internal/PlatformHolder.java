@@ -9,12 +9,23 @@ import dev.bigduckie.picoconfig.spi.PicoConfigPlatform;
 
 import java.util.ServiceLoader;
 
+/**
+ * Finds and caches the active platform implementation.
+ *
+ * <p>Uses {@link ServiceLoader} on first access, so each loader jar must register its
+ * {@link PicoConfigPlatform} service provider.
+ */
 public final class PlatformHolder {
     private static volatile PicoConfigPlatform platform;
 
     private PlatformHolder() {
     }
 
+    /**
+     * Returns the cached platform implementation.
+     *
+     * @throws IllegalStateException if no platform implementation is on the classpath
+     */
     public static PicoConfigPlatform get() {
         PicoConfigPlatform current = platform;
         if (current == null) {

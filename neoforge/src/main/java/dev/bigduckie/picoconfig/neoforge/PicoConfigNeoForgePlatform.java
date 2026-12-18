@@ -12,12 +12,21 @@ import net.neoforged.fml.loading.FMLPaths;
 
 import java.nio.file.Path;
 
+/**
+ * NeoForge implementation of platform services backed by FML loading APIs.
+ */
 public final class PicoConfigNeoForgePlatform implements PicoConfigPlatform {
+    /**
+     * Returns the Forge config directory.
+     */
     @Override
     public Path configDirectory() {
         return FMLPaths.CONFIGDIR.get();
     }
 
+    /**
+     * Returns whether the current distribution is a client.
+     */
     @Override
     public boolean isClient() {
         return FMLEnvironment.dist == Dist.CLIENT;

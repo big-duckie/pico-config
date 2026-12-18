@@ -14,17 +14,28 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.Arrays;
 
+/**
+ * Defines a config backed by a TOML file.
+ *
+ * <p>Fields must not be {@code static} or {@code transient}. The config class needs a
+ * no-argument constructor so the loader can create instances.
+ */
 public interface Config {
 
     /**
-     * Writes this configuration file instance to disk.
-     * Useful for saving modified values during runtime.
+     * Writes this config to its file and broadcasts changes when this side is active.
      */
     @SuppressWarnings({"unchecked", "unused"})
     default void save() {
         PicoConfig.writeConfig((Class<Config>) getClass(), this);
     }
 
+    /**
+     * Builds an NBT tag with the config name and serialized values for network sync.
+     *
+     * <p>The tag includes only fields marked with {@link Syncing}. If the class itself is
+     * annotated with {@link Syncing}, it includes all persisted fields.
+     */
     @SuppressWarnings("unused")
     default CompoundTag writeSyncingTag() {
         CompoundTag tag = new CompoundTag();
@@ -48,7 +59,7 @@ public interface Config {
     }
 
     /**
-     * @return true if this {@link Config} has any values that should be synced to the client
+     * Returns whether this config class or any declared field is annotated with {@link Syncing}.
      */
     @SuppressWarnings("unused")
     default boolean hasAnySyncable() {
@@ -58,16 +69,14 @@ public interface Config {
     }
 
     /**
-     * Returns the name of this config, which is used as the base name of the config file on disk.
-     *
-     * @return the base name of the config file
+     * Returns the base file name without the type suffix or extension.
      */
     String getName();
 
     /**
-     * Returns the modid associated with this configuration class, or {@code null} if none.
+     * Returns the mod id used to match synced configs.
      *
-     * @return the modid of the mod associated with this config, or {@code null}
+     * @return the mod id, or {@code null} when unset
      */
     @SuppressWarnings("unused")
     @Nullable
@@ -76,30 +85,27 @@ public interface Config {
     }
 
     /**
-     * Returns the file extension of this config.
+     * Returns the file extension without a leading dot.
      *
-     * <p>Pico Config always reads and writes TOML, regardless of the extension.
-     *
-     * @return the file extension of this config
+     * @return the extension, defaulting to {@code "toml"}
      */
     default String getExtension() {
         return "toml";
     }
 
     /**
-     * Returns the directory of this config, relative to the instance config directory.
+     * Returns a subdirectory relative to the config directory.
      *
-     * @return the directory of this config
+     * @return the subdirectory, defaulting to an empty string for the root
      */
     default String getDirectory() {
         return "";
     }
 
     /**
-     * Returns the type of this config. Defaults to {@link ConfigType#COMMON} for compatibility
-     * with configs written for Omega Config.
+     * Returns the config type that controls side activation.
      *
-     * @return the type of this config
+     * @return the config type, defaulting to {@link ConfigType#COMMON}
      */
     default ConfigType getType() {
         return ConfigType.COMMON;

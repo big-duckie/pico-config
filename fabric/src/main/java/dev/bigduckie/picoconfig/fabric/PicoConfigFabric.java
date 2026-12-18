@@ -9,7 +9,15 @@ import net.fabricmc.api.ModInitializer;
 
 import dev.bigduckie.picoconfig.PicoConfigMod;
 
+/**
+ * Fabric mod entrypoint for Pico Config.
+ *
+ * <p>Runs common initialization and registers Fabric networking and server lifecycle hooks.
+ */
 public final class PicoConfigFabric implements ModInitializer {
+    /**
+     * Initializes shared code and Fabric sync integration.
+     */
     @Override
     public void onInitialize() {
         // This code runs as soon as Minecraft is in a mod-load-ready state.

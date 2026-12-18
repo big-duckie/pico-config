@@ -11,12 +11,13 @@ import java.lang.annotation.RetentionPolicy;
 import java.lang.annotation.Target;
 
 /**
- * Describes a configuration entry.
- *
- * <p>Fields annotated with this annotation are written to TOML with the given text as a comment.
+ * Adds a comment above a config field in the written file.
  */
 @Retention(RetentionPolicy.RUNTIME)
 @Target(ElementType.FIELD)
 public @interface Comment {
+    /**
+     * Returns the comment text. An empty string writes no comment.
+     */
     String value() default "";
 }

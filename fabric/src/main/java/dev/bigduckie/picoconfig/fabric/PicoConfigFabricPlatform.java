@@ -11,12 +11,21 @@ import net.fabricmc.loader.api.FabricLoader;
 
 import java.nio.file.Path;
 
+/**
+ * Fabric implementation of platform services backed by {@link FabricLoader}.
+ */
 public final class PicoConfigFabricPlatform implements PicoConfigPlatform {
+    /**
+     * Returns the Fabric config directory.
+     */
     @Override
     public Path configDirectory() {
         return FabricLoader.getInstance().getConfigDir();
     }
 
+    /**
+     * Returns whether the current environment is a client.
+     */
     @Override
     public boolean isClient() {
         return FabricLoader.getInstance().getEnvironmentType() == EnvType.CLIENT;

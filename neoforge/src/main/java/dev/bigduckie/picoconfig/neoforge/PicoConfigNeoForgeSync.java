@@ -19,12 +19,20 @@ import net.neoforged.neoforge.network.PacketDistributor;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 import net.neoforged.neoforge.network.registration.NetworkRegistry;
 
+/**
+ * Registers NeoForge networking and game event hooks for config syncing.
+ *
+ * <p>Tracks the running server so config saves can broadcast updates to connected players.
+ */
 public final class PicoConfigNeoForgeSync {
     private static volatile MinecraftServer currentServer;
 
     private PicoConfigNeoForgeSync() {
     }
 
+    /**
+     * Registers the optional play-to-client payload and sets the sync transport.
+     */
     public static void registerPayloads(IEventBus modEventBus) {
         modEventBus.addListener(RegisterPayloadHandlersEvent.class, event -> event.registrar("1")
                 .optional()
@@ -33,6 +41,9 @@ public final class PicoConfigNeoForgeSync {
         PicoConfigSync.registerTransport(PicoConfigNeoForgeSync::broadcast);
     }
 
+    /**
+     * Registers player login sync, server starting, and server stopped handlers.
+     */
     public static void registerGameEvents() {
         NeoForge.EVENT_BUS.addListener(PlayerEvent.PlayerLoggedInEvent.class, event -> {
             if (!(event.getEntity() instanceof ServerPlayer player) || !canSync(player)) {
@@ -53,6 +64,11 @@ public final class PicoConfigNeoForgeSync {
         });
     }
 
+    /**
+     * Sends a payload to every connected player that can receive config syncs.
+     *
+     * <p>Runs on the server thread when called from elsewhere.
+     */
     private static void broadcast(SyncPayload payload) {
         MinecraftServer server = currentServer;
         if (server == null) {
@@ -77,6 +93,9 @@ public final class PicoConfigNeoForgeSync {
         }
     }
 
+    /**
+     * Returns whether the player is a remote client connected with the sync channel.
+     */
     private static boolean canSync(ServerPlayer player) {
         return !PicoConfigSync.isLocalIntegratedPlayer(player)
                 && NetworkRegistry.hasChannel(player.connection, SyncPayload.ID);

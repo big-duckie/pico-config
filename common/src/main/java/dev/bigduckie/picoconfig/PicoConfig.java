@@ -36,6 +36,13 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Predicate;
 
+/**
+ * Loads, registers, and saves config files for the common module.
+ *
+ * <p>All state changes go through a shared lock. Config files live under the platform
+ * config directory and use the file name pattern
+ * {@code <name>-<type>.<extension>}.
+ */
 public final class PicoConfig {
     private static final Logger LOGGER = LogManager.getLogger(PicoConfig.class);
     static final Object LOCK = new Object();
@@ -47,6 +54,15 @@ public final class PicoConfig {
     private PicoConfig() {
     }
 
+    /**
+     * Creates and registers a config instance from its class.
+     *
+     * <p>Loads the file when the config type is active on this side. Inactive configs keep
+     * their default values and load later when they become active. A failed load keeps
+     * defaults and blocks writes to the original file.
+     *
+     * @throws IllegalStateException if another config is already registered at the same path
+     */
     @SuppressWarnings("unused")
     public static <T extends Config> T register(Class<T> configClass) {
         Objects.requireNonNull(configClass, "configClass");
@@ -87,6 +103,13 @@ public final class PicoConfig {
         return result;
     }
 
+    /**
+     * Writes a config to its file.
+     *
+     * <p>Registered configs skip saving when inactive or after a load failure. Synced
+     * configs write local values for synced fields and keep received server values separate.
+     * Unregistered instances write directly using their computed path.
+     */
     public static <T extends Config> void writeConfig(Class<T> configClass, T instance) {
         Objects.requireNonNull(configClass, "configClass");
         Objects.requireNonNull(instance, "instance");
@@ -153,6 +176,11 @@ public final class PicoConfig {
         }
     }
 
+    /**
+     * Returns the file path for a config under the platform config directory.
+     *
+     * @throws IllegalArgumentException if the config name is blank
+     */
     public static Path getConfigPath(Config config) {
         Objects.requireNonNull(config, "config");
 
@@ -175,11 +203,17 @@ public final class PicoConfig {
         return directory.resolve(name + "-" + type.id() + "." + extension);
     }
 
+    /**
+     * Returns whether the file for a config exists on disk.
+     */
     @SuppressWarnings("unused")
     public static boolean configExists(Config config) {
         return Files.exists(getConfigPath(config));
     }
 
+    /**
+     * Returns an unmodifiable snapshot of all registered configs.
+     */
     @SuppressWarnings("unused")
     public static List<Config> getRegisteredConfigurations() {
         synchronized (LOCK) {
@@ -187,6 +221,9 @@ public final class PicoConfig {
         }
     }
 
+    /**
+     * Returns registered COMMON and SERVER configs that are active on the server.
+     */
     static List<Config> getActiveServerSyncConfigs() {
         synchronized (LOCK) {
             List<Config> configs = new ArrayList<>();
@@ -201,6 +238,12 @@ public final class PicoConfig {
         }
     }
 
+    /**
+     * Applies received sync values to a matching registered config on the client.
+     *
+     * <p>Saves the original local values on first sync so
+     * {@link #restoreSyncedConfigs()} can put them back.
+     */
     static void applySyncedConfig(String modid, String name, String typeId, UnmodifiableConfig source) {
         synchronized (LOCK) {
             Registration registration = findSyncRegistration(modid, name, typeId);
@@ -233,6 +276,9 @@ public final class PicoConfig {
         }
     }
 
+    /**
+     * Restores local values for every config changed by syncing.
+     */
     static void restoreSyncedConfigs() {
         synchronized (LOCK) {
             for (Registration registration : REGISTRATIONS.values()) {
@@ -266,6 +312,9 @@ public final class PicoConfig {
         return null;
     }
 
+    /**
+     * Marks the server as running and loads pending SERVER configs.
+     */
     static void onServerStarting() {
         synchronized (LOCK) {
             if (serverRunning) {
@@ -280,6 +329,9 @@ public final class PicoConfig {
         }
     }
 
+    /**
+     * Marks the server as stopped and deactivates SERVER configs.
+     */
     static void onServerStopped() {
         synchronized (LOCK) {
             serverRunning = false;

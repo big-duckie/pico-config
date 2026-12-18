@@ -15,12 +15,20 @@ import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 
+/**
+ * Registers Fabric networking and lifecycle hooks for config syncing.
+ *
+ * <p>Tracks the running server so config saves can broadcast updates to connected players.
+ */
 public final class PicoConfigFabricSync {
     private static volatile MinecraftServer currentServer;
 
     private PicoConfigFabricSync() {
     }
 
+    /**
+     * Registers the S2C payload type, the sync transport, join sync, and server lifecycle hooks.
+     */
     public static void initCommon() {
         PayloadTypeRegistry.playS2C().register(SyncPayload.TYPE, SyncPayload.STREAM_CODEC);
         PicoConfigSync.registerTransport(PicoConfigFabricSync::broadcast);
@@ -45,6 +53,11 @@ public final class PicoConfigFabricSync {
         });
     }
 
+    /**
+     * Sends a payload to every connected player that can receive config syncs.
+     *
+     * <p>Runs on the server thread when called from elsewhere.
+     */
     private static void broadcast(SyncPayload payload) {
         MinecraftServer server = currentServer;
         if (server == null) {
@@ -69,6 +82,9 @@ public final class PicoConfigFabricSync {
         }
     }
 
+    /**
+     * Returns whether the player is a remote client that accepts config sync payloads.
+     */
     private static boolean canSync(ServerPlayer player) {
         return !PicoConfigSync.isLocalIntegratedPlayer(player)
                 && ServerPlayNetworking.canSend(player, SyncPayload.TYPE);

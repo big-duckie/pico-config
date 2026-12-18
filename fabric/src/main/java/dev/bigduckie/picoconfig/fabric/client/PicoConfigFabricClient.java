@@ -11,7 +11,15 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 
+/**
+ * Fabric client entrypoint for Pico Config.
+ *
+ * <p>Receives config sync payloads and restores local values after disconnecting.
+ */
 public final class PicoConfigFabricClient implements ClientModInitializer {
+    /**
+     * Registers the sync payload receiver and disconnect handler on the client thread.
+     */
     @Override
     public void onInitializeClient() {
         ClientPlayNetworking.registerGlobalReceiver(SyncPayload.TYPE, (payload, context) ->

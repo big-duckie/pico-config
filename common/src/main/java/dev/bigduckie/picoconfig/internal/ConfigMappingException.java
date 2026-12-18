@@ -5,6 +5,11 @@
 
 package dev.bigduckie.picoconfig.internal;
 
+/**
+ * Signals that converting between a config file and a config object failed.
+ *
+ * <p>Messages include the dotted field path where the failure happened.
+ */
 public final class ConfigMappingException extends RuntimeException {
     public ConfigMappingException(String message) {
         super(message);

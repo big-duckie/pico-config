@@ -34,6 +34,14 @@ import java.util.function.Predicate;
 
 /**
  * Converts between Night Config TOML trees and config POJOs.
+ *
+ * <p>Fields are read from the class hierarchy up to {@code Object}. A subclass field hides
+ * a superclass field with the same name. Static, transient, and synthetic fields are skipped.
+ *
+ * <p>Supported field types are primitives, boxed numbers, booleans, chars, strings, enums,
+ * collections, maps, arrays, {@code Object}, and nested objects with a no-argument
+ * constructor. Null values are skipped on write. TOML cannot hold null values or null map
+ * keys, so those throw {@link ConfigMappingException} when writing or decoding.
  */
 public final class ConfigMapper {
     private static final Predicate<Field> ALL_FIELDS = field -> true;
@@ -41,22 +49,41 @@ public final class ConfigMapper {
     private ConfigMapper() {
     }
 
+    /**
+     * Reads values from a config tree into matching fields on {@code target}.
+     *
+     * <p>Fields missing from the tree keep their current value.
+     */
     public static void readInto(UnmodifiableConfig source, Object target) {
         readObject(source, target, "", ALL_FIELDS);
     }
 
+    /**
+     * Reads values from a config tree into fields accepted by {@code filter}.
+     */
     public static void readInto(UnmodifiableConfig source, Object target, Predicate<Field> filter) {
         readObject(source, target, "", filter);
     }
 
+    /**
+     * Writes non-null fields from {@code source} into a config tree.
+     *
+     * <p>Existing entries without a matching field are kept.
+     */
     public static void writeInto(CommentedConfig target, Object source) {
         writeObject(target, source, ALL_FIELDS, "");
     }
 
+    /**
+     * Writes non-null fields accepted by {@code filter} from {@code source} into a config tree.
+     */
     public static void writeInto(CommentedConfig target, Object source, Predicate<Field> filter) {
         writeObject(target, source, filter, "");
     }
 
+    /**
+     * Serializes fields accepted by {@code filter} from {@code source} to a TOML string.
+     */
     public static String writeToString(Object source, Predicate<Field> filter) {
         CommentedConfig config = TomlFormat.newConfig();
         writeObject(config, source, filter, "");
@@ -65,6 +92,11 @@ public final class ConfigMapper {
         return writer.toString();
     }
 
+    /**
+     * Copies persisted fields from {@code source} to {@code target} by reference.
+     *
+     * @throws ConfigMappingException if the objects have different classes
+     */
     public static void copyState(Object source, Object target) {
         if (source.getClass() != target.getClass()) {
             throw new ConfigMappingException("Cannot copy config state between different classes");
@@ -79,6 +111,12 @@ public final class ConfigMapper {
         }
     }
 
+    /**
+     * Copies fields accepted by {@code filter} from {@code source} to {@code target} using
+     * deep copies.
+     *
+     * @throws ConfigMappingException if the objects have different classes or a field cannot be copied
+     */
     public static void copyFilteredState(Object source, Object target, Predicate<Field> filter) {
         if (source.getClass() != target.getClass()) {
             throw new ConfigMappingException("Cannot copy config state between different classes");
@@ -96,6 +134,9 @@ public final class ConfigMapper {
         }
     }
 
+    /**
+     * Returns a deep copy of {@code source}, or {@code null} when {@code source} is null.
+     */
     @SuppressWarnings("unchecked")
     public static <T> T deepCopy(T source) {
         if (source == null) {
@@ -104,6 +145,12 @@ public final class ConfigMapper {
         return (T) deepCopyValue(source);
     }
 
+    /**
+     * Returns a field filter for synced values.
+     *
+     * <p>A class annotated with {@link Syncing} syncs all persisted fields. Otherwise only
+     * fields annotated with {@link Syncing} sync.
+     */
     public static Predicate<Field> syncFilter(Object config) {
         if (config.getClass().isAnnotationPresent(Syncing.class)) {
             return ALL_FIELDS;
@@ -111,6 +158,9 @@ public final class ConfigMapper {
         return field -> field.isAnnotationPresent(Syncing.class);
     }
 
+    /**
+     * Returns whether the config class or any persisted field is annotated with {@link Syncing}.
+     */
     public static boolean hasSyncableFields(Object config) {
         if (config.getClass().isAnnotationPresent(Syncing.class)) {
             return true;

@@ -26,11 +26,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * Common entrypoints for config synchronization. Platform modules register the payload, call
- * these methods from network events, and provide a transport for server-side broadcasts.
- */
 public final class PicoConfigSync {
+    /** Sync protocol version sent with payloads and checked on receive. */
     public static final int PROTOCOL_VERSION = 1;
     private static final Logger LOGGER = LogManager.getLogger(PicoConfigSync.class);
     private static volatile ConfigSyncTransport transport;
@@ -38,10 +35,20 @@ public final class PicoConfigSync {
     private PicoConfigSync() {
     }
 
+    /**
+     * Sets the transport used to broadcast config updates from the server.
+     *
+     * @throws NullPointerException if {@code transport} is null
+     */
     public static void registerTransport(ConfigSyncTransport transport) {
         PicoConfigSync.transport = Objects.requireNonNull(transport, "transport");
     }
 
+    /**
+     * Creates sync payloads for every active server config with syncable fields.
+     *
+     * <p>Configs that fail to encode are logged and skipped.
+     */
     public static List<SyncPayload> createJoinPayloads() {
         synchronized (PicoConfig.LOCK) {
             List<SyncPayload> payloads = new ArrayList<>();
@@ -59,6 +66,12 @@ public final class PicoConfigSync {
         }
     }
 
+    /**
+     * Handles a received sync payload on the client.
+     *
+     * <p>Payloads with an unsupported protocol version, malformed data, or unknown configs
+     * are logged and ignored.
+     */
     public static void receive(SyncPayload payload) {
         if (payload.protocolVersion() != PROTOCOL_VERSION) {
             LOGGER.debug("Ignoring config sync payload with unsupported protocol version {}", payload.protocolVersion());
@@ -88,15 +101,25 @@ public final class PicoConfigSync {
         }
     }
 
+    /**
+     * Restores local config values after leaving a server.
+     */
     public static void restoreAll() {
         PicoConfig.restoreSyncedConfigs();
     }
 
+    /**
+     * Returns whether the player owns the integrated singleplayer server.
+     */
     public static boolean isLocalIntegratedPlayer(ServerPlayer player) {
         MinecraftServer server = player.getServer();
         return server != null && server.isSingleplayerOwner(player.getGameProfile());
     }
 
+    /**
+     * Builds a sync payload for one config, or returns {@code null} when the config has no
+     * syncable fields or the payload exceeds {@link SyncPayload#MAX_DATA_SIZE}.
+     */
     static SyncPayload createPayload(Config config) {
         if (!ConfigMapper.hasSyncableFields(config)) {
             return null;
@@ -131,6 +154,9 @@ public final class PicoConfigSync {
         }
     }
 
+    /**
+     * Sends a payload through the registered transport. Does nothing without a transport.
+     */
     static void broadcastPayload(SyncPayload payload) {
         ConfigSyncTransport currentTransport = transport;
         if (currentTransport == null) {

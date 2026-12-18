@@ -13,7 +13,15 @@ import java.nio.file.Path;
  * <p>Implementations are discovered through {@link java.util.ServiceLoader}.
  */
 public interface PicoConfigPlatform {
+    /**
+     * Returns the root config directory for the running loader.
+     */
     Path configDirectory();
 
+    /**
+     * Returns whether this process runs on the client.
+     *
+     * @return {@code true} on a physical or integrated client, {@code false} on a dedicated server
+     */
     boolean isClient();
 }

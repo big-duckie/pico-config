@@ -8,25 +8,22 @@ package dev.bigduckie.picoconfig.api;
 import java.util.Locale;
 
 /**
- * The lifecycle and side a configuration belongs to.
- *
- * <p>The type is used as part of the file name, following NeoForge's convention of
- * {@code <name>-<type>.toml}, and controls when the configuration may be loaded or saved.
+ * Selects which side loads and saves a config.
  */
 public enum ConfigType {
-    /** Loaded on both the client and the server. */
+    /** Loads on both client and server. */
     COMMON,
 
-    /** Loaded only on the physical client. */
+    /** Loads on the client only. */
     CLIENT,
 
-    /** Loaded only while a server is running, including an integrated server. */
+    /** Loads on the server only, after the server starts. */
     SERVER;
 
     private final String id = name().toLowerCase(Locale.ROOT);
 
     /**
-     * @return the lowercase identifier used in the configuration file name
+     * Returns the lowercase type id used in file names and sync payloads.
      */
     public String id() {
         return id;

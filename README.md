@@ -193,7 +193,7 @@ config/my_mod-server.toml
 - `CLIENT` loads and saves only on the physical client.
 - `SERVER` loads when the server starts, resets to defaults when the server stops, and is deactivated while no server is running.
 
-If a config file fails to load, Pico Config logs the error, keeps the default values, and refuses to overwrite the broken file. Fix or remove the file and restart.
+If a config file fails to load, Pico Config logs the error, keeps the default values, and refuses to overwrite the broken file. Fix or remove the file, then call `reload()` or restart.
 
 ## Supported Field Types
 
@@ -278,6 +278,11 @@ How syncing behaves:
 ## Saving and Lifecycle Notes
 
 - `config.save()` writes the config to its file. On an active server, changes to syncable configs are also broadcast to clients.
+- `config.reload()` reads the config file back into the registered instance and returns `true` on success. `PicoConfig.reloadAll()` reloads every active registered config and returns the number that succeeded.
+- Reloading is atomic per config: values are decoded before being applied, so a failed reload keeps the current in-memory values, returns `false`, and does not block `save()`. Callers decide whether to retry, ignore the failure, or overwrite the file.
+- Reloading an inactive config (for example a `SERVER` config while no server is running) logs a warning and returns `false`. Reloading an unregistered instance is not supported.
+- A successful reload repairs a config whose initial load failed and allows it to be saved again without restarting.
+- On an active server, reloading a syncable `COMMON` or `SERVER` config broadcasts the new values to clients. On a client receiving synced values from a server, reloading updates the saved local values for synced fields without replacing the server values currently in memory.
 - Unregistered config instances can still be saved directly, unless their path is managed by a registered config. Registering is recommended so load/error handling applies.
 - `SERVER` configs registered before the server starts are loaded when the server starts and reset to defaults and deactivated when it stops.
 - Loader entrypoints (`PicoConfigFabric` / `PicoConfigNeoForge`) handle loader networking and lifecycle hooks; most mods only need to call `PicoConfig.register(...)`.

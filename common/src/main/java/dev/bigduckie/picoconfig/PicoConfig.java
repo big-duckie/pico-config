@@ -140,7 +140,7 @@ public final class PicoConfig {
                 return;
             }
             if (registration.loadFailed) {
-                LOGGER.error("Not overwriting config file {} because it failed to load. Fix or remove the file and restart.",
+                LOGGER.error("Not overwriting config file {} because it failed to load. Fix or remove the file, then reload the config or restart.",
                         registration.path);
                 return;
             }
@@ -187,6 +187,113 @@ public final class PicoConfig {
 
         if (broadcastPayload != null) {
             PicoConfigSync.broadcastPayload(broadcastPayload);
+        }
+    }
+
+    /**
+     * Reloads a registered config from its file into the existing instance.
+     *
+     * <p>Values are decoded into a temporary instance before being applied, so a malformed
+     * file leaves the current in-memory values unchanged. Reloading does not alter save
+     * behavior: a failed reload returns {@code false} and callers decide whether to retry,
+     * ignore it, or overwrite the file.
+     *
+     * <p>On a server, reloading an active syncable {@code COMMON} or {@code SERVER} config
+     * broadcasts the new values to connected clients. On a client currently receiving synced
+     * values from a server, reloaded synced fields update the saved local values without
+     * replacing the server values currently in memory.
+     *
+     * @return {@code true} if the config was reloaded, or {@code false} if the instance is not
+     * registered, its type is inactive on this side, or the file could not be loaded
+     */
+    public static boolean reload(Config instance) {
+        Objects.requireNonNull(instance, "instance");
+
+        SyncPayload broadcastPayload = null;
+        synchronized (LOCK) {
+            Registration registration = REGISTRATIONS.get(instance);
+            if (registration == null) {
+                LOGGER.warn("Not reloading unregistered config '{}'", instance.getName());
+                return false;
+            }
+            if (!registration.active) {
+                LOGGER.warn("Not reloading config '{}' because its type {} is not active on this side",
+                        registration.config.getName(), registration.type);
+                return false;
+            }
+
+            Path path = registration.path;
+            CommentedConfig tree;
+            Object loaded;
+            try {
+                tree = Files.exists(path) ? readTree(path) : TomlFormat.newConfig();
+                loaded = instantiateConfig(registration.config.getClass());
+                ConfigMapper.readInto(tree, loaded);
+                applyReloaded(registration, loaded);
+            } catch (Exception e) {
+                LOGGER.error("Failed to reload config file {}. Keeping current values.", path, e);
+                return false;
+            }
+
+            try {
+                ConfigMapper.writeInto(tree, loaded);
+                saveTree(path, tree);
+            } catch (Exception e) {
+                LOGGER.error("Config {} was reloaded, but could not be updated on disk", path, e);
+            }
+
+            registration.tree = tree;
+            registration.loadFailed = false;
+
+            if (serverRunning && registration.active
+                    && (registration.type == ConfigType.COMMON || registration.type == ConfigType.SERVER)
+                    && ConfigMapper.hasSyncableFields(instance)) {
+                broadcastPayload = PicoConfigSync.createPayload(instance);
+            }
+        }
+
+        if (broadcastPayload != null) {
+            PicoConfigSync.broadcastPayload(broadcastPayload);
+        }
+        return true;
+    }
+
+    /**
+     * Reloads every active registered config and returns how many reloaded successfully.
+     *
+     * <p>Each config reloads independently; a failure for one does not prevent others from
+     * reloading.
+     *
+     * @return the number of configs that reloaded successfully
+     */
+    public static int reloadAll() {
+        List<Config> activeConfigs;
+        synchronized (LOCK) {
+            activeConfigs = new ArrayList<>();
+            for (Config config : CONFIGURATIONS) {
+                Registration registration = REGISTRATIONS.get(config);
+                if (registration != null && registration.active) {
+                    activeConfigs.add(config);
+                }
+            }
+        }
+
+        int reloaded = 0;
+        for (Config config : activeConfigs) {
+            if (reload(config)) {
+                reloaded++;
+            }
+        }
+        return reloaded;
+    }
+
+    private static void applyReloaded(Registration registration, Object loaded) {
+        if (registration.syncing && registration.syncOriginal != null) {
+            Predicate<Field> filter = ConfigMapper.syncFilter(registration.config);
+            ConfigMapper.copyFilteredState(loaded, registration.config, filter.negate());
+            ConfigMapper.copyFilteredState(loaded, registration.syncOriginal, filter);
+        } else {
+            ConfigMapper.copyState(loaded, registration.config);
         }
     }
 

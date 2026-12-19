@@ -31,6 +31,21 @@ public interface Config {
     }
 
     /**
+     * Reloads this config from its file, updating the values in memory.
+     *
+     * <p>The reload is atomic: if the file cannot be read or decoded, the current in-memory
+     * values are kept and the file is left untouched by this call. A failed reload does not
+     * block {@link #save()}.
+     *
+     * @return {@code true} if the config was reloaded, or {@code false} if it is not
+     * registered, is inactive on this side, or the file could not be loaded
+     */
+    @SuppressWarnings("unused")
+    default boolean reload() {
+        return PicoConfig.reload(this);
+    }
+
+    /**
      * Builds an NBT tag with the config name and serialized values for network sync.
      *
      * <p>The tag includes only fields marked with {@link Syncing}. If the class itself is
